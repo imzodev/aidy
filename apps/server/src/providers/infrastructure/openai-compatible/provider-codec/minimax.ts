@@ -25,6 +25,11 @@ import type {
   ProviderAdapterCodec,
   ToolNameMapping,
 } from '../provider-codec.js';
+import {
+  readReasoningDelta,
+  readReasoningField,
+  readStoredReasoning,
+} from './reasoning-content.js';
 import { EMPTY_NAME_MAP } from '../provider-codec.js';
 
 export class MiniMaxAdapterCodec implements ProviderAdapterCodec {
@@ -48,16 +53,20 @@ export class MiniMaxAdapterCodec implements ProviderAdapterCodec {
     return wireName;
   }
 
-  extractReasoningDelta(_chunk: unknown): string | null {
-    return null;
+  // M3.1 Flash is asked for `reasoning_split: true` (see ../reasoning.ts) and
+  // returns its thinking as `reasoning_content`, which MiniMax requires back
+  // on later tool-call turns. Older models keep thinking inline in <think>
+  // tags and never send the field, so for them these are no-ops.
+  extractReasoningDelta(chunk: unknown): string | null {
+    return readReasoningDelta(chunk);
   }
 
-  extractReasoningField(_message: unknown): string | null {
-    return null;
+  extractReasoningField(message: unknown): string | null {
+    return readReasoningField(message);
   }
 
-  pickRequestReasoningContent(_message: unknown): string | undefined {
-    return undefined;
+  pickRequestReasoningContent(message: unknown): string | undefined {
+    return readStoredReasoning(message);
   }
 
   sanitizeContentDelta(delta: string): string {

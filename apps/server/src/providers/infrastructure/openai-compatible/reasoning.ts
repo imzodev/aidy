@@ -19,6 +19,16 @@ export function reasoningRequestParams(
 ): Record<string, unknown> {
   const support = resolveReasoningSupport(modelId);
   const level = clampReasoningEffort(support, effort);
+
+  // MiniMax M3.1 Flash rejects inline <think> output (reasoning_split:
+  // false), so always ask for reasoning in its own field — even on Auto.
+  if (support?.style === 'minimax') {
+    return {
+      reasoning_split: true,
+      ...(level ? { reasoning_effort: level } : {}),
+    };
+  }
+
   if (!support || !level) return {};
 
   if (support.style === 'deepseek') {

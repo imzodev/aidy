@@ -215,9 +215,16 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://api.minimax.io/v1',
     websiteUrl: 'https://platform.minimax.io',
     documentationUrl: 'https://platform.minimax.io/docs',
-    recommendedModel: 'MiniMax-M3',
+    recommendedModel: 'MiniMax-M3.1-Flash',
     icon: 'bi-stars',
     models: [
+      {
+        id: 'MiniMax-M3.1-Flash',
+        name: 'MiniMax M3.1 Flash',
+        description:
+          'Fast, low-cost coding and agent model with tunable thinking depth',
+        contextWindow: 1000000,
+      },
       {
         id: 'MiniMax-M3',
         name: 'MiniMax M3',

@@ -26,6 +26,11 @@ import type {
   ProviderAdapterCodec,
   ToolNameMapping,
 } from '../provider-codec.js';
+import {
+  readReasoningDelta,
+  readReasoningField,
+  readStoredReasoning,
+} from './reasoning-content.js';
 
 export class DeepSeekAdapterCodec implements ProviderAdapterCodec {
   readonly name = 'deepseek';
@@ -54,26 +59,15 @@ export class DeepSeekAdapterCodec implements ProviderAdapterCodec {
   }
 
   extractReasoningDelta(chunk: unknown): string | null {
-    const choice = (chunk as { choices?: Array<{ delta?: unknown }> })
-      ?.choices?.[0];
-    if (!choice) return null;
-    const delta = (choice as { delta?: { reasoning_content?: unknown } }).delta;
-    return typeof delta?.reasoning_content === 'string'
-      ? delta.reasoning_content
-      : null;
+    return readReasoningDelta(chunk);
   }
 
   extractReasoningField(message: unknown): string | null {
-    if (!message || typeof message !== 'object') return null;
-    const field = (message as { reasoning_content?: unknown })
-      .reasoning_content;
-    return typeof field === 'string' ? field : null;
+    return readReasoningField(message);
   }
 
   pickRequestReasoningContent(message: unknown): string | undefined {
-    if (!message || typeof message !== 'object') return undefined;
-    const field = (message as { reasoningContent?: unknown }).reasoningContent;
-    return typeof field === 'string' ? field : undefined;
+    return readStoredReasoning(message);
   }
 
   sanitizeContentDelta(delta: string): string {

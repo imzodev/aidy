@@ -19,6 +19,7 @@ export type ReasoningEffort = (typeof REASONING_EFFORT_VALUES)[number];
 export type ReasoningStyle =
   | 'openai' // reasoning_effort
   | 'deepseek' // thinking.type + reasoning_effort
+  | 'minimax' // reasoning_effort, thinking always on, reasoning_split: true
   | 'gemini-budget' // generationConfig.thinkingConfig.thinkingBudget (2.5)
   | 'gemini-level' // generationConfig.thinkingConfig.thinkingLevel (3.x)
   | 'anthropic-effort'; // output_config.effort
@@ -45,6 +46,13 @@ export const REASONING_MODEL_RULES: readonly ReasoningModelRule[] = [
     match: /^deepseek-(v4|reasoner)/,
     style: 'deepseek',
     levels: ['off', 'low', 'high', 'max'],
+  },
+  {
+    // Thinking can't be disabled on M3.1 Flash (thinking.type=disabled is a
+    // 400); it defaults to max effort when none is sent.
+    match: /^minimax-m3\.1-flash/,
+    style: 'minimax',
+    levels: ['low', 'medium', 'high', 'max'],
   },
   {
     match: /^o[134](-|$)/,
