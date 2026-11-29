@@ -418,6 +418,49 @@ export async function updateAgentIdentity(
   return response.json();
 }
 
+/** Upload a custom 3D avatar (.glb) for an agent. */
+export async function uploadAgentAvatar(
+  agentId: string,
+  file: File,
+): Promise<Agent> {
+  const data = await fileToBase64(file);
+  const response = await apiFetch(`${API_BASE}/api/agents/${agentId}/avatar`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data }),
+  });
+  if (!response.ok) {
+    const err = (await response.json().catch(() => ({}))) as {
+      error?: string;
+    };
+    throw new Error(err.error ?? `Upload failed (${response.status})`);
+  }
+  return response.json();
+}
+
+/** Remove an agent's custom 3D avatar (back to the built-in character). */
+export async function deleteAgentAvatar(agentId: string): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/api/agents/${agentId}/avatar`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to remove the model (${response.status})`);
+  }
+}
+
+/**
+ * Fetch an agent's uploaded model (a server path such as
+ * `/api/agents/x/avatar?v=1`) into a blob URL three.js can load; the route
+ * needs the auth header, which a plain loader request wouldn't send.
+ */
+export async function fetchAgentAvatarObjectUrl(path: string): Promise<string> {
+  const response = await apiFetch(`${API_BASE}${path}`);
+  if (!response.ok) {
+    throw new Error(`Failed to load the model (${response.status})`);
+  }
+  return URL.createObjectURL(await response.blob());
+}
+
 /**
  * List MCP server references configured for an agent
  */

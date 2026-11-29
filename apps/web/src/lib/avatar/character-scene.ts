@@ -669,6 +669,9 @@ export class CharacterFigure {
     }
   }
 
+  /** Moods are fully procedural here (see GlbFigure for clip-driven ones). */
+  setMood(_mood: AvatarMood): void {}
+
   /** Apply a pose; `t` (seconds) drives blinking and spinning bits. */
   update(pose: AvatarPose, t: number): void {
     this.figure.position.y = this.baseY + pose.y;

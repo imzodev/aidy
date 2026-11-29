@@ -138,6 +138,8 @@ export const ALWAYS_ON_TOOLS = [
   'reminder_list',
   'reminder_cancel',
   'notify_owner',
+  // Only changes the calling agent's own look; used by onboarding.
+  'agent_set_appearance',
 ];
 
 /**

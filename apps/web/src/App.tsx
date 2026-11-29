@@ -275,6 +275,15 @@ function AppContent(props: AppContentProps) {
 
     if (!sessionId || !wsClient || !isConnected()) return;
 
+    // The agent changed its own look this run (onboarding): refetch agents
+    // once the run pauses or ends so the header shows it.
+    let appearanceChanged = false;
+    const refreshAppearance = () => {
+      if (!appearanceChanged) return;
+      appearanceChanged = false;
+      queryClient.invalidateQueries({ queryKey: ['agents'] });
+    };
+
     // Subscribe to session stream events
     const handleStreamStart = () => {
       setIsStreaming(true);
@@ -316,6 +325,7 @@ function AppContent(props: AppContentProps) {
       };
     }) => {
       const tc = event.payload.toolCall;
+      if (tc.name === 'agent_set_appearance') appearanceChanged = true;
       if (event.payload.runId) setCurrentRunId(event.payload.runId);
       setStreamingToolCalls((prev) => [
         ...prev,
@@ -374,6 +384,7 @@ function AppContent(props: AppContentProps) {
 
     const handleStreamEnd = () => {
       clearStreamWatchdog();
+      refreshAppearance();
       avatarMoodTracker.onEnd();
       setIsStreaming(false);
       setStreamingContent('');
@@ -429,6 +440,7 @@ function AppContent(props: AppContentProps) {
 
     const handleChoicesEvent = (event: { payload: ChoicesEvent }) => {
       clearStreamWatchdog();
+      refreshAppearance();
       setCurrentChoices(event.payload);
       // Clear streaming state so input becomes enabled for user to type their own answer
       setIsStreaming(false);

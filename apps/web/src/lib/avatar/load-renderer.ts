@@ -3,6 +3,7 @@
  * possible, loads the three.js chunk on first use, and caches snapshots.
  */
 import type { AgentCharacter, AvatarTheme } from '@aidyagent/shared-types';
+import { fetchAgentAvatarObjectUrl } from '../api';
 
 let webglSupport: boolean | undefined;
 
@@ -37,7 +38,9 @@ const pending = new Map<string, Promise<string>>();
 export function snapshotKey(
   character: AgentCharacter,
   theme: AvatarTheme,
+  model?: string,
 ): string {
+  if (model) return ['model', model, theme].join('.');
   return [
     character.shape,
     character.bodyColor.toLowerCase(),
@@ -51,8 +54,10 @@ export function snapshotKey(
 export async function getSnapshot(
   character: AgentCharacter,
   theme: AvatarTheme,
+  /** The custom model's stored URL (identity.avatar.url), if any. */
+  model?: string,
 ): Promise<string> {
-  const key = snapshotKey(character, theme);
+  const key = snapshotKey(character, theme, model);
   const cached = memory.get(key);
   if (cached) return cached;
   try {
@@ -69,7 +74,11 @@ export async function getSnapshot(
 
   const job = (async () => {
     const { renderSnapshot } = await loadRenderer();
-    const url = renderSnapshot(character, theme);
+    const url = await renderSnapshot(
+      character,
+      theme,
+      model ? await resolveModelUrl(model) : undefined,
+    );
     memory.set(key, url);
     try {
       localStorage.setItem(STORAGE_PREFIX + key, url);
@@ -84,4 +93,22 @@ export async function getSnapshot(
   } finally {
     pending.delete(key);
   }
+}
+
+const modelUrls = new Map<string, Promise<string>>();
+
+/**
+ * A URL three.js can load for a stored model. The server route needs the
+ * auth header, so it's fetched once into a blob URL.
+ */
+export function resolveModelUrl(url: string): Promise<string> {
+  let resolved = modelUrls.get(url);
+  if (!resolved) {
+    resolved = url.startsWith('/api/')
+      ? fetchAgentAvatarObjectUrl(url)
+      : Promise.resolve(url);
+    resolved.catch(() => modelUrls.delete(url));
+    modelUrls.set(url, resolved);
+  }
+  return resolved;
 }

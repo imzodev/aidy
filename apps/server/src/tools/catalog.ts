@@ -13,6 +13,15 @@ export const agentsListMeta: ToolMeta = {
     'delegating to another agent, to check what it can actually do — never hardcode an agent ID.',
 };
 
+export const agentSetAppearanceMeta: ToolMeta = {
+  name: 'agent_set_appearance',
+  category: 'Agents',
+  description:
+    'Change YOUR OWN 3D character, the figure the user sees for you in the chat. ' +
+    'Pick a preset look and/or set shape, eyes, accessory and body color. ' +
+    'Use when the user chooses how you should look (e.g. during onboarding) — never on your own initiative.',
+};
+
 export const agentsCreateMeta: ToolMeta = {
   name: 'agents_create',
   category: 'Agents',
@@ -858,6 +867,7 @@ export const taskSchedulesListExecutionsMeta: ToolMeta = {
 export const ALL_TOOL_METAS: ToolMeta[] = [
   agentsListMeta,
   agentsCreateMeta,
+  agentSetAppearanceMeta,
   agentsInvokeMeta,
   agentsInvokeAwaitMeta,
   sessionsCreateMeta,

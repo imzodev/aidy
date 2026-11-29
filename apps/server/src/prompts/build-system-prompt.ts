@@ -5,7 +5,11 @@ import type { ProviderServices } from '../providers';
 import { autoFillPersonalityFiles } from './auto-fill-personality';
 import type { ToolDefinition } from '@aidyagent/runtime';
 import type { WorkspacePermissionsInfo } from '../types';
-import type { Memory, SessionType } from '@aidyagent/shared-types';
+import {
+  AGENT_CHARACTER_PRESETS,
+  type Memory,
+  type SessionType,
+} from '@aidyagent/shared-types';
 import { formatSessionSearchResultDocs } from '@aidyagent/db';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -392,8 +396,15 @@ export async function buildSystemPrompt(
             prompt += `\n\n**User Profile** (USER.md) — ask what to call them, their role/profession, and how technical they are; use \`present_choices\` for role/technicality.`;
             prompt += `\n  Save: workspace_write({ path: "USER.md", content: "# User Profile\\n\\nName: [..]\\nRole: [..]\\nTechnical level: [..]" })`;
           } else if (label === 'Agent Identity') {
-            prompt += `\n\n**Agent Identity** (AGENT.md) — ask what name + emoji to use and what tone; use \`present_choices\` for 3-4 tone options (e.g. "direct and concise", "warm and encouraging", "formal and precise").`;
-            prompt += `\n  Save: workspace_write({ path: "AGENT.md", content: "# Agent Identity\\n\\nName: [..]\\nEmoji: [..]\\nTone: [..]" })`;
+            prompt += `\n\n**Agent Identity** (AGENT.md) — ask what name + emoji to use and what tone; use \`present_choices\` for 3-4 tone options (e.g. "direct and concise", "warm and encouraging", "formal and precise"). Then ask how you should look — the user sees you as a small 3D character — via \`present_choices\` with 3-4 looks (${AGENT_CHARACTER_PRESETS.slice(
+              0,
+              4,
+            )
+              .map((p) => `"${p.name}"`)
+              .join(
+                ', ',
+              )}), and save the pick with \`agent_set_appearance({ preset })\`.`;
+            prompt += `\n  Save: workspace_write({ path: "AGENT.md", content: "# Agent Identity\\n\\nName: [..]\\nEmoji: [..]\\nTone: [..]\\nLook: [..]" })`;
           } else if (label === 'Rules') {
             prompt += `\n\n**Rules** (RULES.md) — ask "Any hard constraints or rules I should always follow?" (e.g. "always respond in Spanish", "never suggest paid tools", "always verify my work").`;
             prompt += `\n  Save: workspace_write({ path: "RULES.md", content: "# Rules\\n\\n[User's rules]" })`;
@@ -517,7 +528,7 @@ Never rewrite a file from memory: addon_update OVERWRITES whole files, so read f
     prompt += `\n\n[PERSONALITY_FILES_REMINDER]
 ## Personality Files
 Your personality configuration is stored in workspace files:
-- AGENT.md: Your agent identity (name, emoji, tone)
+- AGENT.md: Your agent identity (name, emoji, tone, look)
 - USER.md: User profile (name, role, technical level)
 - MISSION.md: The user's mission for this conversation
 - RULES.md: Hard constraints or rules to always follow

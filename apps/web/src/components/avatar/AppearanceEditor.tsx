@@ -1,4 +1,4 @@
-import { For, createEffect, createSignal, on } from 'solid-js';
+import { For, Show, createEffect, createSignal, on } from 'solid-js';
 import {
   AGENT_CHARACTER_ACCESSORIES,
   AGENT_CHARACTER_COLORS,
@@ -41,6 +41,7 @@ export function AppearanceEditor(props: AppearanceEditorProps) {
   const [draft, setDraft] = createSignal<AgentCharacter>(saved());
   const [emoji, setEmoji] = createSignal(props.agent.identity?.emoji ?? '🤖');
   const [mood, setMood] = createSignal<AvatarMood>('idle');
+  const hasModel = () => props.agent.identity?.avatar?.kind === 'model3d';
 
   // Switching agents resets the draft.
   createEffect(
@@ -256,6 +257,64 @@ export function AppearanceEditor(props: AppearanceEditorProps) {
         {props.error && (
           <p class="text-xs text-red-600 dark:text-red-400">{props.error}</p>
         )}
+
+        <Show when={props.onUploadModel}>
+          <div class="pt-3 border-t border-separator">
+            <div class="text-xs font-medium text-text-tertiary mb-1.5">
+              Custom 3D model
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <Show
+                when={hasModel()}
+                fallback={
+                  <span class="text-xs text-text-tertiary">
+                    Upload a .glb (up to 10 MB) to use your own character. Clips
+                    named idle, think, talk, work, happy or sad play with the
+                    matching mood.
+                  </span>
+                }
+              >
+                <AgentAvatar agent={props.agent} size={52} />
+                <span class="text-xs text-text-secondary">
+                  Your model is shown instead of the character above.
+                </span>
+              </Show>
+              <div class="flex items-center gap-2 ml-auto">
+                <Show when={hasModel()}>
+                  <button
+                    type="button"
+                    class="px-3 py-1.5 rounded-full text-xs font-medium text-red-600 dark:text-red-400 hover:bg-fill disabled:opacity-40"
+                    disabled={props.modelBusy}
+                    onClick={() => props.onRemoveModel?.()}
+                  >
+                    Remove
+                  </button>
+                </Show>
+                <label
+                  class={`px-3 py-1.5 rounded-full text-xs font-medium bg-fill text-text-secondary hover:bg-fill-strong cursor-pointer ${
+                    props.modelBusy ? 'opacity-40 pointer-events-none' : ''
+                  }`}
+                >
+                  {props.modelBusy
+                    ? 'Uploading…'
+                    : hasModel()
+                      ? 'Replace .glb'
+                      : 'Upload .glb'}
+                  <input
+                    type="file"
+                    accept=".glb,model/gltf-binary"
+                    class="hidden"
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0];
+                      e.currentTarget.value = '';
+                      if (file) props.onUploadModel?.(file);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        </Show>
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import cors from '@fastify/cors';
 import sensible from '@fastify/sensible';
 import websocket from '@fastify/websocket';
 import { agentRoutes } from './agents';
+import { AgentAvatarStore } from '../agents/avatar-store';
 import { AGENT_PERSONALITY_PRESETS } from '@aidyagent/shared-types';
 import { AuthMiddleware } from '../websocket/middleware/auth';
 import { createAgentRegistry } from '../agents';
@@ -140,6 +141,7 @@ describe('Agent Routes', () => {
           agentRegistry: testRegistry,
           personalityService: undefined as any, // eslint-disable-line @typescript-eslint/no-explicit-any
           authMiddleware: mockAuthMiddleware,
+          avatarStore: new AgentAvatarStore(path.join(tempDir, 'avatars')),
         });
       },
       { prefix: '/api' },
@@ -473,6 +475,72 @@ describe('Agent Routes', () => {
       expect(response.statusCode).toBe(404);
       const body = response.json();
       expect(body.error).toBe('Agent not found');
+    });
+  });
+
+  describe('/agents/:agentId/avatar', () => {
+    // A minimal glTF 2.0 binary header (magic, version, length) + padding.
+    const glb = () => {
+      const bytes = Buffer.alloc(24);
+      bytes.writeUInt32LE(0x46546c67, 0);
+      bytes.writeUInt32LE(2, 4);
+      bytes.writeUInt32LE(24, 8);
+      return bytes;
+    };
+    const upload = (agentId: string, bytes: Buffer) =>
+      app.inject({
+        method: 'PUT',
+        url: `/api/agents/${agentId}/avatar`,
+        payload: { data: bytes.toString('base64') },
+      });
+
+    it('stores a .glb, points identity.avatar at it, and serves it', async () => {
+      const res = await upload('default', glb());
+      expect(res.statusCode).toBe(200);
+      const avatar = res.json().identity.avatar;
+      expect(avatar.kind).toBe('model3d');
+      expect(avatar.format).toBe('glb');
+      expect(avatar.url).toMatch(/^\/api\/agents\/default\/avatar\?v=\d+$/);
+
+      const get = await app.inject({
+        method: 'GET',
+        url: '/api/agents/default/avatar',
+      });
+      expect(get.statusCode).toBe(200);
+      expect(get.headers['content-type']).toContain('model/gltf-binary');
+      expect(get.rawPayload.equals(glb())).toBe(true);
+    });
+
+    it('rejects files that are not glTF binaries', async () => {
+      const res = await upload(
+        'default',
+        Buffer.from('hello world, not a model'),
+      );
+      expect(res.statusCode).toBe(415);
+    });
+
+    it('404s for unknown agents and agents without an upload', async () => {
+      expect((await upload('nope', glb())).statusCode).toBe(404);
+      const get = await app.inject({
+        method: 'GET',
+        url: '/api/agents/coder/avatar',
+      });
+      expect(get.statusCode).toBe(404);
+    });
+
+    it('DELETE removes the file and the avatar field', async () => {
+      await upload('default', glb());
+      const del = await app.inject({
+        method: 'DELETE',
+        url: '/api/agents/default/avatar',
+      });
+      expect(del.statusCode).toBe(200);
+      expect(del.json().identity?.avatar).toBeUndefined();
+      const get = await app.inject({
+        method: 'GET',
+        url: '/api/agents/default/avatar',
+      });
+      expect(get.statusCode).toBe(404);
     });
   });
 

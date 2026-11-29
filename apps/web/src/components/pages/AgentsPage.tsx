@@ -35,6 +35,8 @@ import {
   updateAgentTools,
   updateAgentReasoningEffort,
   updateAgentIdentity,
+  uploadAgentAvatar,
+  deleteAgentAvatar,
   listAgentSkills,
   updateAgentSkills,
   listMcpServers,
@@ -423,25 +425,50 @@ export function AgentsPage(props: AgentsPageProps) {
   const [appearanceError, setAppearanceError] = createSignal<string | null>(
     null,
   );
-  const handleAppearanceSave = async (identity: AgentIdentity) => {
+  // Same as the thinking effort: refetch, since the chat reads the shared
+  // ['agents'] cache.
+  const refreshAgents = async () => {
+    const response = await listAgents();
+    setAgents(response.items);
+    queryClient.setQueryData(['agents'], response);
+  };
+  const runAppearanceChange = async (
+    setBusy: (busy: boolean) => void,
+    change: (agentId: string) => Promise<unknown>,
+    failure: string,
+  ) => {
     const agent = selectedAgent();
     if (!agent) return;
-    setAppearanceSaving(true);
+    setBusy(true);
     setAppearanceError(null);
     try {
-      await updateAgentIdentity(agent.id, identity);
-      // Same as the thinking effort: the chat reads the shared cache.
-      const response = await listAgents();
-      setAgents(response.items);
-      queryClient.setQueryData(['agents'], response);
+      await change(agent.id);
+      await refreshAgents();
     } catch (err) {
-      setAppearanceError(
-        err instanceof Error ? err.message : "Couldn't save the look",
-      );
+      setAppearanceError(err instanceof Error ? err.message : failure);
     } finally {
-      setAppearanceSaving(false);
+      setBusy(false);
     }
   };
+  const [modelBusy, setModelBusy] = createSignal(false);
+  const handleAppearanceSave = (identity: AgentIdentity) =>
+    runAppearanceChange(
+      setAppearanceSaving,
+      (id) => updateAgentIdentity(id, identity),
+      "Couldn't save the look",
+    );
+  const handleModelUpload = (file: File) =>
+    runAppearanceChange(
+      setModelBusy,
+      (id) => uploadAgentAvatar(id, file),
+      "Couldn't upload the model",
+    );
+  const handleModelRemove = () =>
+    runAppearanceChange(
+      setModelBusy,
+      (id) => deleteAgentAvatar(id),
+      "Couldn't remove the model",
+    );
 
   const [reasoningError, setReasoningError] = createSignal<string | null>(null);
   const handleReasoningEffortChange = async (value: string) => {
@@ -797,6 +824,9 @@ export function AgentsPage(props: AgentsPageProps) {
                     saving={appearanceSaving()}
                     error={appearanceError()}
                     onSave={(identity) => void handleAppearanceSave(identity)}
+                    onUploadModel={(file) => void handleModelUpload(file)}
+                    onRemoveModel={() => void handleModelRemove()}
+                    modelBusy={modelBusy()}
                   />
                 </div>
               </Show>

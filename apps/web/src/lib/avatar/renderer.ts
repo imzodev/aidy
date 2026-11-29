@@ -13,6 +13,7 @@ import type {
   LiveAvatarOptions,
 } from '@aidyagent/shared-types';
 import { CharacterFigure, MoodMixer, poseFor } from './character-scene';
+import { GlbFigure } from './glb-figure';
 
 const FOV = 30;
 const LIVE_DISTANCE = 8;
@@ -78,9 +79,17 @@ export function mountLiveAvatar(
   stage.camera.lookAt(0, 0.3, 0);
 
   let character = options.character;
-  let figure = new CharacterFigure(character, theme);
+  let modelUrl = options.modelUrl;
+  let mood = options.mood;
+  let figure: CharacterFigure | GlbFigure = new CharacterFigure(
+    character,
+    theme,
+  );
   stage.scene.add(figure.root);
   const mixer = new MoodMixer(options.mood);
+  let disposed = false;
+  // Bumped on every rebuild so a slow model load can't replace a newer one.
+  let generation = 0;
 
   const resize = () => {
     const width = canvas.clientWidth || canvas.width;
@@ -156,22 +165,48 @@ export function mountLiveAvatar(
   draw();
   refresh();
 
-  const rebuild = () => {
+  const swap = (next: CharacterFigure | GlbFigure) => {
     stage.scene.remove(figure.root);
     figure.dispose();
-    figure = new CharacterFigure(character, theme);
+    figure = next;
+    figure.setMood(mood);
     stage.scene.add(figure.root);
-    refresh();
-    if (!reduced) draw();
+    if (reduced) drawStill();
+    else draw();
   };
 
+  /** Load the custom model; the built-in character stays if it fails. */
+  const loadModel = (url: string, gen: number) => {
+    GlbFigure.load(url, theme).then(
+      (glb) => {
+        if (disposed || gen !== generation) glb.dispose();
+        else swap(glb);
+      },
+      () => {},
+    );
+  };
+
+  const rebuild = () => {
+    generation++;
+    swap(new CharacterFigure(character, theme));
+    if (modelUrl) loadModel(modelUrl, generation);
+  };
+  if (modelUrl) loadModel(modelUrl, generation);
+
   return {
-    setMood: (mood: AvatarMood) => {
-      mixer.setTarget(mood);
+    setMood: (next: AvatarMood) => {
+      mood = next;
+      mixer.setTarget(next);
+      figure.setMood(next);
       if (reduced) drawStill();
     },
     setCharacter: (next: AgentCharacter) => {
       character = next;
+      rebuild();
+    },
+    setModelUrl: (next: string | undefined) => {
+      if (next === modelUrl) return;
+      modelUrl = next;
       rebuild();
     },
     setTheme: (next: AvatarTheme) => {
@@ -184,6 +219,7 @@ export function mountLiveAvatar(
       rebuild();
     },
     dispose: () => {
+      disposed = true;
       if (frame) cancelAnimationFrame(frame);
       observer?.disconnect();
       resizeObserver?.disconnect();
@@ -200,14 +236,16 @@ let snapshotRenderer: THREE.WebGLRenderer | undefined;
 const snapshotStages = new Map<AvatarTheme, ReturnType<typeof createStage>>();
 
 /**
- * A still PNG (data URL) of the character in a three-quarter view. All
+ * A still PNG (data URL) of the character (or the custom model at
+ * `modelUrl`) in a three-quarter view. All
  * snapshots share one offscreen renderer, so lists of agents never use more
  * than one WebGL context.
  */
-export function renderSnapshot(
+export async function renderSnapshot(
   character: AgentCharacter,
   theme: AvatarTheme,
-): string {
+  modelUrl?: string,
+): Promise<string> {
   if (!snapshotRenderer) {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = SNAPSHOT_PX;
@@ -229,7 +267,9 @@ export function renderSnapshot(
     stage.camera.lookAt(0, 0.1, 0);
     snapshotStages.set(theme, stage);
   }
-  const figure = new CharacterFigure(character, theme);
+  const figure = modelUrl
+    ? await GlbFigure.load(modelUrl, theme)
+    : new CharacterFigure(character, theme);
   figure.update({ ...poseFor('idle', 0), rotY: -0.32, rotZ: 0.03 }, 0);
   stage.scene.add(figure.root);
   renderer.render(stage.scene, stage.camera);
