@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import {
+  AGENT_CHARACTER_ACCESSORIES,
+  AGENT_CHARACTER_EYES,
+  AGENT_CHARACTER_SHAPES,
   AGENT_IDENTITY_HEX_COLOR_PATTERN,
   REASONING_EFFORT_VALUES,
   type AgentIdentity,
@@ -107,6 +110,16 @@ export const IdentityAssetSchema = z.discriminatedUnion('kind', [
 ]);
 
 /**
+ * Built-in 3D character schema. See AgentCharacter in @aidyagent/shared-types.
+ */
+export const CharacterSchema = z.object({
+  shape: z.enum(AGENT_CHARACTER_SHAPES),
+  bodyColor: HexColorSchema,
+  eyes: z.enum(AGENT_CHARACTER_EYES),
+  accessory: z.enum(AGENT_CHARACTER_ACCESSORIES),
+});
+
+/**
  * Identity schema
  *
  * Structured visual identity for an agent: emoji + accent color, with an
@@ -116,6 +129,7 @@ export const IdentitySchema = z.object({
   emoji: z.string().min(1).max(8),
   accentColor: HexColorSchema,
   avatar: IdentityAssetSchema.optional(),
+  character: CharacterSchema.optional(),
 });
 
 /**

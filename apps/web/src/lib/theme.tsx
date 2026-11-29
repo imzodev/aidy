@@ -73,6 +73,9 @@ export const ThemeProvider: ParentComponent = (props) => {
   );
 };
 
+/** The theme context, or undefined outside a ThemeProvider (e.g. tests). */
+export const useOptionalTheme = () => useContext(ThemeContext);
+
 export const useTheme = () => {
   const context = useContext(ThemeContext);
   if (!context) {

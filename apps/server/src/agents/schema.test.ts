@@ -668,3 +668,38 @@ describe('AgentSchema with identity', () => {
     expect(summary.identity).toBeUndefined();
   });
 });
+
+describe('IdentitySchema character', () => {
+  const base = { emoji: '🤖', accentColor: '#007AFF' };
+
+  it('keeps a valid character', () => {
+    const character = {
+      shape: 'drop',
+      bodyColor: '#34C759',
+      eyes: 'happy',
+      accessory: 'leaf',
+    };
+    const result = IdentitySchema.safeParse({ ...base, character });
+    expect(result.success).toBe(true);
+    expect(result.success && result.data.character).toEqual(character);
+  });
+
+  it('rejects unknown parts and bad colors', () => {
+    const good = {
+      shape: 'round',
+      bodyColor: '#007AFF',
+      eyes: 'dots',
+      accessory: 'none',
+    };
+    for (const bad of [
+      { ...good, shape: 'triangle' },
+      { ...good, eyes: 'lasers' },
+      { ...good, accessory: 'crown' },
+      { ...good, bodyColor: 'blue' },
+    ]) {
+      expect(
+        IdentitySchema.safeParse({ ...base, character: bad }).success,
+      ).toBe(false);
+    }
+  });
+});

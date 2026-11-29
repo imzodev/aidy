@@ -393,6 +393,32 @@ export async function updateAgentReasoningEffort(
 }
 
 /**
+ * Replace an agent's visual identity (emoji, accent color, character,
+ * avatar). The server replaces the whole object, so pass the merged value.
+ */
+export async function updateAgentIdentity(
+  agentId: string,
+  identity: import('@aidyagent/shared-types').AgentIdentity,
+): Promise<Agent> {
+  const response = await apiFetch(
+    `${API_BASE}/api/agents/${agentId}/identity`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identity }),
+    },
+  );
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(
+      (err as { error?: string }).error ??
+        `Failed to update appearance: ${response.statusText}`,
+    );
+  }
+  return response.json();
+}
+
+/**
  * List MCP server references configured for an agent
  */
 export async function listAgentMcpServers(

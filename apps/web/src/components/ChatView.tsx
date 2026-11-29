@@ -12,6 +12,8 @@ import { MessageListItem } from './MessageListItem';
 import { LoadMoreControl } from './LoadMoreControl';
 import { MessageContent } from './MessageContent';
 import { Wordmark } from './ui/Wordmark';
+import { AgentAvatar } from './avatar/AgentAvatar';
+import type { AvatarAgent, AvatarMood } from '@aidyagent/shared-types';
 
 type StreamingToolCall = {
   id: string;
@@ -56,6 +58,10 @@ type ChatViewProps = {
   onLoadMore?: () => void;
   /** True when the active session is a private (ephemeral) chat. */
   isPrivate?: boolean;
+  /** The agent answering in this chat (avatar + name). */
+  agent?: AvatarAgent;
+  /** What the agent is doing, for its live avatar. */
+  avatarMood?: AvatarMood;
 };
 
 export function ChatView(props: ChatViewProps) {
@@ -227,7 +233,22 @@ export function ChatView(props: ChatViewProps) {
         <div class="flex flex-col items-center justify-center h-full text-center animate-rise-in">
           <Show
             when={props.isPrivate}
-            fallback={<Wordmark iconOnly size="xl" class="mb-5" />}
+            fallback={
+              <Show
+                when={props.agent}
+                fallback={<Wordmark iconOnly size="xl" class="mb-5" />}
+              >
+                {(agent) => (
+                  <AgentAvatar
+                    agent={agent()}
+                    size={148}
+                    live
+                    mood={props.avatarMood ?? 'idle'}
+                    class="mb-3"
+                  />
+                )}
+              </Show>
+            }
           >
             <div class="w-16 h-16 mb-5 rounded-[18px] bg-purple-500/10 flex items-center justify-center">
               <EyeOff class="w-8 h-8 text-purple-500" stroke-width={1.75} />
@@ -239,7 +260,7 @@ export function ChatView(props: ChatViewProps) {
           <p class="text-[15px] mt-1.5 text-text-tertiary max-w-sm">
             {props.isPrivate
               ? "Not saved, not listed — gone once you leave. Say what's on your mind below."
-              : 'Ask anything, or describe a task — Aidy can plan, use tools, and get it done.'}
+              : `Ask anything, or describe a task — ${props.agent?.name ?? 'Aidy'} can plan, use tools, and get it done.`}
           </p>
         </div>
       </Show>
@@ -268,12 +289,17 @@ export function ChatView(props: ChatViewProps) {
         <div class="py-1">
           <div class="flex items-start gap-3">
             <div class="flex-shrink-0">
-              <Wordmark iconOnly size="md" />
+              <Show
+                when={props.agent}
+                fallback={<Wordmark iconOnly size="md" />}
+              >
+                {(agent) => <AgentAvatar agent={agent()} size={28} />}
+              </Show>
             </div>
             <div class="flex-1 min-w-0">
               <div class="flex items-center gap-2 h-7 mb-0.5">
                 <span class="font-semibold text-[13px] text-text-primary">
-                  Assistant
+                  {props.agent?.name ?? 'Assistant'}
                 </span>
                 <span class="inline-flex items-center gap-1.5">
                   <span class="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
