@@ -1,4 +1,6 @@
 import { Layout } from './Layout';
+import { AgentAvatar } from '../avatar/AgentAvatar';
+import { AppearanceEditor } from '../avatar/AppearanceEditor';
 import {
   For,
   Show,
@@ -32,6 +34,7 @@ import {
   listBuiltinTools,
   updateAgentTools,
   updateAgentReasoningEffort,
+  updateAgentIdentity,
   listAgentSkills,
   updateAgentSkills,
   listMcpServers,
@@ -55,6 +58,7 @@ import {
   REASONING_EFFORT_LABELS,
   REASONING_EFFORT_VALUES,
   resolveReasoningSupport,
+  type AgentIdentity,
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
 import {
@@ -414,6 +418,31 @@ export function AgentsPage(props: AgentsPageProps) {
       .catch(() => setAllMcpServers([]));
   });
 
+  const [showAppearance, setShowAppearance] = createSignal(false);
+  const [appearanceSaving, setAppearanceSaving] = createSignal(false);
+  const [appearanceError, setAppearanceError] = createSignal<string | null>(
+    null,
+  );
+  const handleAppearanceSave = async (identity: AgentIdentity) => {
+    const agent = selectedAgent();
+    if (!agent) return;
+    setAppearanceSaving(true);
+    setAppearanceError(null);
+    try {
+      await updateAgentIdentity(agent.id, identity);
+      // Same as the thinking effort: the chat reads the shared cache.
+      const response = await listAgents();
+      setAgents(response.items);
+      queryClient.setQueryData(['agents'], response);
+    } catch (err) {
+      setAppearanceError(
+        err instanceof Error ? err.message : "Couldn't save the look",
+      );
+    } finally {
+      setAppearanceSaving(false);
+    }
+  };
+
   const [reasoningError, setReasoningError] = createSignal<string | null>(null);
   const handleReasoningEffortChange = async (value: string) => {
     const agent = selectedAgent();
@@ -594,13 +623,11 @@ export function AgentsPage(props: AgentsPageProps) {
                     onClick={() => handleAgentSelection(agent.id)}
                   >
                     <div class="flex items-center gap-3">
-                      <div
-                        class={`p-2 rounded-lg flex-shrink-0 ${agent.enabled ? 'bg-green-100 dark:bg-green-900/30' : 'bg-gray-100 dark:bg-gray-700'}`}
-                      >
-                        <Bot
-                          class={`w-4 h-4 ${agent.enabled ? 'text-green-600 dark:text-green-400' : 'text-gray-400'}`}
-                        />
-                      </div>
+                      <AgentAvatar
+                        agent={agent}
+                        size={40}
+                        class={agent.enabled ? '' : 'opacity-50 grayscale'}
+                      />
                       <div class="flex-1 min-w-0">
                         <div class="font-medium text-gray-900 dark:text-gray-100 truncate">
                           {agent.name}
@@ -642,15 +669,33 @@ export function AgentsPage(props: AgentsPageProps) {
                 </button>
 
                 <div class="flex flex-col sm:flex-row sm:items-start gap-3 sm:justify-between">
-                  <div class="min-w-0">
-                    <h2 class="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 truncate">
-                      {selectedAgent()!.name}
-                    </h2>
-                    <Show when={selectedAgent()!.description}>
-                      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 line-clamp-2">
-                        {selectedAgent()!.description}
-                      </p>
-                    </Show>
+                  <div class="min-w-0 flex items-center gap-3">
+                    <button
+                      type="button"
+                      class="flex-shrink-0 rounded-2xl hover:bg-fill transition-colors"
+                      title="Change look"
+                      aria-expanded={showAppearance()}
+                      onClick={() => setShowAppearance((v) => !v)}
+                    >
+                      <AgentAvatar agent={selectedAgent()!} size={56} />
+                    </button>
+                    <div class="min-w-0">
+                      <h2 class="text-xl sm:text-2xl font-bold text-gray-900 dark:text-gray-100 truncate">
+                        {selectedAgent()!.name}
+                      </h2>
+                      <Show when={selectedAgent()!.description}>
+                        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 line-clamp-2">
+                          {selectedAgent()!.description}
+                        </p>
+                      </Show>
+                      <button
+                        type="button"
+                        class="mt-1 text-xs font-medium text-primary hover:text-primary/80"
+                        onClick={() => setShowAppearance((v) => !v)}
+                      >
+                        {showAppearance() ? 'Hide appearance' : 'Change look'}
+                      </button>
+                    </div>
                   </div>
 
                   <div class="flex items-center gap-2 flex-shrink-0 flex-wrap">
@@ -744,6 +789,17 @@ export function AgentsPage(props: AgentsPageProps) {
                   )}
                 </Show>
               </div>
+
+              <Show when={showAppearance()}>
+                <div class="p-4 sm:p-6 border-b border-gray-200 dark:border-gray-700">
+                  <AppearanceEditor
+                    agent={selectedAgent()!}
+                    saving={appearanceSaving()}
+                    error={appearanceError()}
+                    onSave={(identity) => void handleAppearanceSave(identity)}
+                  />
+                </div>
+              </Show>
 
               {/* Tabs — horizontally scrollable on small screens */}
               <div class="border-b border-gray-200 dark:border-gray-700">

@@ -1,6 +1,7 @@
 import { Show, For, createSignal } from 'solid-js';
 import { ChevronDown, Bot, X } from 'lucide-solid';
 import type { Agent } from '../lib/api';
+import { AgentAvatar } from './avatar/AgentAvatar';
 
 type AgentPickerProps = {
   agents: Agent[];
@@ -31,13 +32,11 @@ export function AgentPicker(props: AgentPickerProps) {
     props.agents.find((a) => a.id === props.selectedAgentId);
   const selectedLabel = () => selectedAgent()?.name ?? 'Default agent';
 
-  // Chip icon for the trigger button: agent's emoji when set, otherwise the
-  // neutral bot icon fallback.
-  const AgentIcon = (p: { agent?: Agent; class: string }) => (
-    <Show when={p.agent?.identity?.emoji} fallback={<Bot class={p.class} />}>
-      <span class="leading-none" aria-hidden="true">
-        {p.agent?.identity?.emoji}
-      </span>
+  // The agent's character (a still image; emoji while it loads or without
+  // WebGL). "Default agent" keeps the neutral bot icon.
+  const AgentIcon = (p: { agent?: Agent; class: string; size?: number }) => (
+    <Show when={p.agent} fallback={<Bot class={p.class} />}>
+      {(agent) => <AgentAvatar agent={agent()} size={p.size ?? 20} />}
     </Show>
   );
 
@@ -79,6 +78,7 @@ export function AgentPicker(props: AgentPickerProps) {
           >
             <AgentIcon
               agent={agent}
+              size={28}
               class="w-4 h-4 text-text-tertiary flex-shrink-0"
             />
             <div class="flex-1 min-w-0">
@@ -122,6 +122,7 @@ export function AgentPicker(props: AgentPickerProps) {
           >
             <AgentIcon
               agent={selectedAgent()}
+              size={22}
               class="w-4 h-4 text-text-tertiary"
             />
             <span class="flex-1 text-left text-[13px] font-medium text-text-secondary truncate">
@@ -139,7 +140,7 @@ export function AgentPicker(props: AgentPickerProps) {
           title={selectedLabel()}
           class="flex items-center justify-center w-8 h-8 rounded-full bg-fill text-text-tertiary hover:bg-fill-strong disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <AgentIcon agent={selectedAgent()} class="w-4 h-4" />
+          <AgentIcon agent={selectedAgent()} size={26} class="w-4 h-4" />
         </button>
       </Show>
 

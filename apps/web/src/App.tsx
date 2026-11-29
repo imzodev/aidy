@@ -89,6 +89,8 @@ import {
   getSessionReasoningEffort,
   setSessionReasoningEffort,
 } from './lib/reasoning-preference';
+import { AgentAvatar } from './components/avatar/AgentAvatar';
+import { createAvatarMoodTracker, deriveAvatarMood } from './lib/avatar/mood';
 import './index.css';
 
 // Create a client
@@ -198,6 +200,15 @@ function AppContent(props: AppContentProps) {
       }
     | undefined
   >(undefined);
+  // The agent's avatar mood follows the run (thinking, talking, tools...).
+  const avatarMoodTracker = createAvatarMoodTracker();
+  const avatarMood = () =>
+    deriveAvatarMood({
+      isStreaming: isStreaming(),
+      phase: runActivity()?.phase,
+      isTalking: avatarMoodTracker.isTalking(),
+      reaction: avatarMoodTracker.reaction(),
+    });
   // Client-side queue of messages typed while the agent is responding.
   const messageQueue = useMessageQueue();
   const [pendingUserMessage, setPendingUserMessage] = createSignal<
@@ -270,6 +281,7 @@ function AppContent(props: AppContentProps) {
       setStreamingContent('');
       setStreamingToolCalls([]);
       setRunActivity({ phase: 'thinking', elapsedMs: 0 });
+      avatarMoodTracker.onStart();
       armStreamWatchdog();
     };
 
@@ -289,6 +301,7 @@ function AppContent(props: AppContentProps) {
 
     const handleStreamDelta = (event: { payload: { content: string } }) => {
       setStreamingContent((prev) => prev + event.payload.content);
+      avatarMoodTracker.onDelta();
       armStreamWatchdog();
     };
 
@@ -348,6 +361,7 @@ function AppContent(props: AppContentProps) {
       // User hit "Stop agent": tear down the streaming UI, drop any partial
       // content, and refresh so the run shows its cancelled status (#376).
       clearStreamWatchdog();
+      avatarMoodTracker.onCancel();
       setIsStreaming(false);
       setStreamingContent('');
       setStreamingToolCalls([]);
@@ -360,6 +374,7 @@ function AppContent(props: AppContentProps) {
 
     const handleStreamEnd = () => {
       clearStreamWatchdog();
+      avatarMoodTracker.onEnd();
       setIsStreaming(false);
       setStreamingContent('');
       setStreamingToolCalls([]);
@@ -383,6 +398,7 @@ function AppContent(props: AppContentProps) {
       payload: { error: { message: string } };
     }) => {
       clearStreamWatchdog();
+      avatarMoodTracker.onError();
       setSubmitError(event.payload.error.message);
       setIsStreaming(false);
       setStreamingContent('');
@@ -1138,6 +1154,16 @@ function AppContent(props: AppContentProps) {
   };
   const viewTitle = () => VIEW_TITLES[view()];
 
+  // The agent of the open chat, shown (with its avatar) in the header.
+  const chatAgent = () =>
+    view() === 'chat' && selectedSessionId()
+      ? agents().find((a) => a.id === effectiveAgentId())
+      : undefined;
+  // While the empty chat shows the big live avatar, the header uses a still
+  // so only one canvas animates.
+  const chatIsEmpty = () =>
+    !messagesState.isLoading() && messages().length === 0 && !isStreaming();
+
   // Record a session visit for the command palette "Recent" section.
   // Lookup the session title from the cached list so the palette can show
   // human-readable labels instead of bare ids.
@@ -1239,9 +1265,24 @@ function AppContent(props: AppContentProps) {
                 <Menu class="w-5 h-5" stroke-width={1.75} />
               </button>
 
-              <div class="min-w-0">
+              <div class="min-w-0 flex items-center gap-2">
+                <Show when={chatAgent()}>
+                  {(agent) => (
+                    <Show
+                      when={!chatIsEmpty()}
+                      fallback={<AgentAvatar agent={agent()} size={32} />}
+                    >
+                      <AgentAvatar
+                        agent={agent()}
+                        size={32}
+                        live
+                        mood={avatarMood()}
+                      />
+                    </Show>
+                  )}
+                </Show>
                 <h2 class="text-[15px] font-semibold text-text-primary truncate">
-                  {viewTitle()}
+                  {chatAgent()?.name ?? viewTitle()}
                 </h2>
               </div>
             </div>
@@ -1503,6 +1544,8 @@ function AppContent(props: AppContentProps) {
                 total={messagesState.total()}
                 onLoadMore={() => void messagesState.loadMore()}
                 isPrivate={isActiveSessionPrivate()}
+                agent={chatAgent()}
+                avatarMood={avatarMood()}
               />
               <Show when={currentChoices()}>
                 {(c) => (

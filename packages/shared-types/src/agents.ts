@@ -10,6 +10,8 @@
  *   - Web-only UI types          → apps/web/src/lib/types.ts (pending refactor)
  */
 
+import type { AgentCharacter } from './agent-character.js';
+
 /**
  * A reference from an agent to a globally-configured MCP server.
  * Stored in the agent config under `mcpServers[]`.
@@ -54,6 +56,8 @@ export type AgentIdentity = {
   emoji: string;
   accentColor: `#${string}`;
   avatar?: AgentIdentityAsset | undefined;
+  /** The built-in 3D character; absent = a default picked from the agent id. */
+  character?: AgentCharacter | undefined;
 };
 
 /**

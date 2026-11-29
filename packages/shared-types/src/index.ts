@@ -8,6 +8,8 @@ export * from './api.js';
 export * from './addon.js';
 export * from './mcp.js';
 export * from './agents.js';
+export * from './agent-character.js';
+export * from './agent-avatar.js';
 export * from './personality.js';
 export * from './personality-preset.js';
 export * from './channels.js';
