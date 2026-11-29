@@ -2,6 +2,7 @@ import { createSignal, Show, createEffect } from 'solid-js';
 import { Save } from 'lucide-solid';
 import type { AppConfig, RewiredAgentNotice } from '../../lib/api';
 import { useConfig } from './hooks/useConfig';
+import { ensureDefaultProvider } from '../../lib/default-provider';
 import { SaveMessage, Tabs, type Tab } from '../ui';
 import {
   DefaultsTab,
@@ -151,7 +152,10 @@ export function SettingsView() {
       if (providerIndex !== -1) {
         updatedProviders[providerIndex] = updatedProvider;
       }
-      return { ...prev, providers: updatedProviders } as AppConfig;
+      return ensureDefaultProvider(
+        { ...prev, providers: updatedProviders } as AppConfig,
+        _providerId,
+      );
     });
     setHasChanges(true);
   };
@@ -180,10 +184,15 @@ export function SettingsView() {
     const currentConfig = localConfig() || config();
     if (!currentConfig) return false;
 
-    const updatedConfig = {
-      ...currentConfig,
-      providers: [...(currentConfig.providers || []), newProvider],
-    } as AppConfig;
+    // Also set the project default if there isn't a usable one yet, or the
+    // chat keeps showing the "connect your first provider" screen.
+    const updatedConfig = ensureDefaultProvider(
+      {
+        ...currentConfig,
+        providers: [...(currentConfig.providers || []), newProvider],
+      } as AppConfig,
+      newProvider.id,
+    );
 
     await updateConfigData(updatedConfig);
     setLocalConfig(updatedConfig);
