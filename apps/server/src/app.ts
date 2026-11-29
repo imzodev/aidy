@@ -284,6 +284,9 @@ export async function buildApp() {
       : {}),
   });
   await configService.load();
+  // Per-agent edits (tools, model, identity...) write aidy.json directly;
+  // keep the config service's cached copy in step with them.
+  agentRegistry.onPersisted(() => configService.refreshAgentsFromDisk());
 
   // Eagerly initialise the encryption key for inline MCP secrets (issue #401)
   // — generates / loads the master key file before any MCP write path needs
@@ -866,6 +869,7 @@ export async function buildApp() {
         agentRegistry: services.agents,
         personalityService: services.personality,
         authMiddleware,
+        getProviders: () => services.config.getConfig().providers,
         avatarStore: new AgentAvatarStore(path.join(env.AIDY_HOME, 'avatars')),
       });
 

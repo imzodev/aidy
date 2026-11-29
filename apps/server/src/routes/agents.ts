@@ -15,7 +15,8 @@ import {
   REASONING_EFFORT_VALUES,
   resolveAgentCharacter,
 } from '@aidyagent/shared-types';
-import { IdentitySchema } from '../agents/schema';
+import { IdentitySchema, parseModelString } from '../agents/schema';
+import type { AppProviderConfig } from '@aidyagent/config';
 import { requireAuth } from '../middleware/require-auth';
 import {
   AGENT_AVATAR_MAX_BYTES,
@@ -31,6 +32,11 @@ export type AgentRoutesOptions = {
   agentRegistry: AgentRegistry;
   personalityService: AgentPersonalityService;
   authMiddleware: AuthMiddleware;
+  /**
+   * The configured providers, to check a new model against. Without it only
+   * the "providerId/modelId" shape is checked.
+   */
+  getProviders?: () => AppProviderConfig[];
   /** Custom .glb avatars; the upload routes are off without it. */
   avatarStore?: AgentAvatarStore;
 };
@@ -259,6 +265,44 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
     }
 
     return result;
+  });
+
+  /**
+   * PATCH /agents/:agentId/model
+   * Point the agent at another model. Body: { model: "providerId/modelId" }.
+   * The model must be an enabled model of an enabled, configured provider.
+   */
+  app.patch('/agents/:agentId/model', async (request, reply) => {
+    const { agentId } = request.params as { agentId: string };
+    const model = (request.body as { model?: unknown } | undefined)?.model;
+    const parsed = typeof model === 'string' ? parseModelString(model) : null;
+    if (typeof model !== 'string' || !parsed) {
+      reply.code(400);
+      return {
+        error: 'Invalid request: model must be "providerId/modelId"',
+      };
+    }
+    if (!agentRegistry.hasAgent(agentId)) {
+      reply.code(404);
+      return { error: 'Agent not found', agentId };
+    }
+    if (options.getProviders) {
+      const provider = options
+        .getProviders()
+        .find((p) => p.id === parsed.providerId);
+      const available =
+        provider?.enabled !== false &&
+        provider?.models.some(
+          (m) => m.id === parsed.modelId && m.enabled !== false,
+        );
+      if (!available) {
+        reply.code(400);
+        return {
+          error: `Model "${model}" is not an enabled model of a configured provider`,
+        };
+      }
+    }
+    return agentRegistry.updateAgentModel(agentId, model);
   });
 
   /**

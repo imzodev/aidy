@@ -266,6 +266,37 @@ export class AgentRegistry {
     const tempPath = `${this.configPath}.tmp`;
     fs.writeFileSync(tempPath, JSON.stringify(raw, null, 2) + '\n', 'utf-8');
     fs.renameSync(tempPath, this.configPath);
+    this.persistListener?.();
+  }
+
+  private persistListener: (() => void) | undefined;
+
+  /**
+   * Called after every per-agent write to aidy.json, so the config service
+   * (which caches the whole file) can pick up the change. Without it a later
+   * Settings save would write the stale agents back.
+   */
+  onPersisted(listener: () => void): void {
+    this.persistListener = listener;
+  }
+
+  /**
+   * Point an agent at another model ("providerId/modelId"), in memory and in
+   * aidy.json. Returns the updated summary, or undefined if the agent was not
+   * found. The caller validates the model.
+   */
+  updateAgentModel(agentId: string, model: string): AgentSummary | undefined {
+    this.ensureLoaded();
+    const agent = this.agents.get(agentId);
+    if (!agent) return undefined;
+
+    const updated: Agent = { ...agent, model };
+    this.agents.set(agentId, updated);
+    this.persistConfig((agents) => {
+      const entry = agents.find((a) => a['id'] === agentId);
+      if (entry) entry['model'] = model;
+    });
+    return toAgentSummary(updated);
   }
 
   /**

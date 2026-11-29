@@ -34,6 +34,7 @@ import {
   listBuiltinTools,
   updateAgentTools,
   updateAgentReasoningEffort,
+  updateAgentModel,
   updateAgentIdentity,
   uploadAgentAvatar,
   deleteAgentAvatar,
@@ -56,6 +57,7 @@ import {
   type PersonalityFile,
 } from '../../lib/api';
 import { CreateAgentModal } from './CreateAgentModal';
+import { listModelOptions } from '../../lib/model-options';
 import {
   REASONING_EFFORT_LABELS,
   REASONING_EFFORT_VALUES,
@@ -470,6 +472,26 @@ export function AgentsPage(props: AgentsPageProps) {
       "Couldn't remove the model",
     );
 
+  const [modelError, setModelError] = createSignal<string | null>(null);
+  const [modelSaving, setModelSaving] = createSignal(false);
+  const modelOptions = () => listModelOptions(providers());
+  const handleModelChange = async (model: string) => {
+    const agent = selectedAgent();
+    if (!agent || !model || model === agent.model) return;
+    setModelSaving(true);
+    setModelError(null);
+    try {
+      await updateAgentModel(agent.id, model);
+      await refreshAgents();
+    } catch (err) {
+      setModelError(
+        err instanceof Error ? err.message : "Couldn't change the model",
+      );
+    } finally {
+      setModelSaving(false);
+    }
+  };
+
   const [reasoningError, setReasoningError] = createSignal<string | null>(null);
   const handleReasoningEffortChange = async (value: string) => {
     const agent = selectedAgent();
@@ -774,11 +796,54 @@ export function AgentsPage(props: AgentsPageProps) {
                 </div>
 
                 {/* Model info */}
-                <div class="mt-3 flex items-center gap-2 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
-                  <span class="font-medium">Model:</span>
-                  <code class="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs truncate max-w-[200px] sm:max-w-none">
-                    {selectedAgent()!.model}
-                  </code>
+                <div class="mt-3 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                  <label class="font-medium" for="agent-model">
+                    Model:
+                  </label>
+                  <Show
+                    when={modelOptions().length > 0}
+                    fallback={
+                      <code class="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs truncate max-w-[200px] sm:max-w-none">
+                        {selectedAgent()!.model || 'Project default'}
+                      </code>
+                    }
+                  >
+                    <select
+                      id="agent-model"
+                      class="max-w-full sm:max-w-xs px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs border-none focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:opacity-50"
+                      value={selectedAgent()!.model ?? ''}
+                      disabled={modelSaving()}
+                      onChange={(e) =>
+                        void handleModelChange(e.currentTarget.value)
+                      }
+                    >
+                      {/* Keep the current value selectable even when it
+                          isn't an enabled model any more. */}
+                      <Show
+                        when={
+                          !modelOptions().some(
+                            (o) => o.value === selectedAgent()!.model,
+                          )
+                        }
+                      >
+                        <option value={selectedAgent()!.model ?? ''} disabled>
+                          {selectedAgent()!.model
+                            ? `${selectedAgent()!.model} (unavailable)`
+                            : 'Project default'}
+                        </option>
+                      </Show>
+                      <For each={modelOptions()}>
+                        {(option) => (
+                          <option value={option.value}>{option.label}</option>
+                        )}
+                      </For>
+                    </select>
+                  </Show>
+                  <Show when={modelError()}>
+                    <span class="text-red-600 dark:text-red-400">
+                      {modelError()}
+                    </span>
+                  </Show>
                 </div>
 
                 {/* Default thinking effort, for models with a known control */}

@@ -7,6 +7,7 @@ import cors from '@fastify/cors';
 import sensible from '@fastify/sensible';
 import websocket from '@fastify/websocket';
 import { agentRoutes } from './agents';
+import type { AppProviderConfig } from '@aidyagent/config';
 import { AgentAvatarStore } from '../agents/avatar-store';
 import { AGENT_PERSONALITY_PRESETS } from '@aidyagent/shared-types';
 import { AuthMiddleware } from '../websocket/middleware/auth';
@@ -141,6 +142,18 @@ describe('Agent Routes', () => {
           agentRegistry: testRegistry,
           personalityService: undefined as any, // eslint-disable-line @typescript-eslint/no-explicit-any
           authMiddleware: mockAuthMiddleware,
+          getProviders: () =>
+            [
+              {
+                id: 'openai',
+                enabled: true,
+                models: [
+                  { id: 'gpt-4', enabled: true },
+                  { id: 'gpt-4o', enabled: true },
+                  { id: 'old', enabled: false },
+                ],
+              },
+            ] as unknown as AppProviderConfig[],
           avatarStore: new AgentAvatarStore(path.join(tempDir, 'avatars')),
         });
       },
@@ -235,6 +248,45 @@ describe('Agent Routes', () => {
 
       expect(body.error).toBe('Agent not found');
       expect(body.agentId).toBe('non-existent');
+    });
+  });
+
+  describe('PATCH /agents/:agentId/model', () => {
+    const patch = (agentId: string, payload: unknown) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/agents/${agentId}/model`,
+        payload: payload as Record<string, unknown>,
+      });
+
+    it('switches to an enabled model of a configured provider', async () => {
+      const res = await patch('default', { model: 'openai/gpt-4o' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().model).toBe('openai/gpt-4o');
+      const get = await app.inject({
+        method: 'GET',
+        url: '/api/agents/default',
+      });
+      expect(get.json().model).toBe('openai/gpt-4o');
+    });
+
+    it('rejects malformed, unknown and disabled models', async () => {
+      for (const model of [
+        'gpt-4o',
+        '',
+        42,
+        'anthropic/claude-3',
+        'openai/old',
+        'openai/nope',
+      ]) {
+        expect((await patch('default', { model })).statusCode).toBe(400);
+      }
+    });
+
+    it('404s for an unknown agent', async () => {
+      expect((await patch('nope', { model: 'openai/gpt-4o' })).statusCode).toBe(
+        404,
+      );
     });
   });
 

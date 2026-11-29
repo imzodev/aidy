@@ -366,6 +366,27 @@ export async function updateAgentTools(
   return response.json();
 }
 
+/** Point an agent at another model ("providerId/modelId"). */
+export async function updateAgentModel(
+  agentId: string,
+  model: string,
+): Promise<Agent> {
+  const response = await apiFetch(`${API_BASE}/api/agents/${agentId}/model`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  });
+  if (!response.ok) {
+    const err = (await response.json().catch(() => ({}))) as {
+      error?: string;
+    };
+    throw new Error(
+      err.error ?? `Failed to change the model: ${response.statusText}`,
+    );
+  }
+  return response.json();
+}
+
 /**
  * Set an agent's default thinking effort, or clear it (null = the model's
  * default). Chats can still override it per conversation.
