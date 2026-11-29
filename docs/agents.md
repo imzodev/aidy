@@ -92,11 +92,24 @@ Only models whose thinking control is documented show the setting, and each show
 | --- | --- |
 | DeepSeek V4, `deepseek-reasoner` (direct or through a gateway such as OpenCode Go) | `thinking.type` (`disabled` for Off) + `reasoning_effort` (`low` / `high` / `max`) |
 | OpenAI o-series | `reasoning_effort` (`low` / `medium` / `high`) |
+| MiniMax M3.1 Flash | `reasoning_effort` (`low` / `medium` / `high` / `max`). It always thinks, so there is no Off; Off moves to Low. Requests also carry `reasoning_split: true` |
 | Gemini 2.5 | `thinkingConfig.thinkingBudget` (0 for Off on Flash; Pro can't turn thinking off) |
 | Gemini 3 | `thinkingConfig.thinkingLevel` (`low` / `high`) |
 | Claude 4.6+ and 5.x | `output_config.effort`. Thinking itself isn't turned on yet, so this tunes depth and token spend |
 
-Other families (MiMo, GLM, Kimi, Qwen, MiniMax) are left out until their parameters are confirmed; they're added in `REASONING_MODEL_RULES` (`packages/shared-types/src/reasoning.ts`).
+Other families (MiMo, GLM, Kimi, Qwen, older MiniMax models) are left out until their parameters are confirmed; they're added in `REASONING_MODEL_RULES` (`packages/shared-types/src/reasoning.ts`).
+
+## Changing an agent's model
+
+On the Agents page, the model line in an agent's detail is a picker listing every enabled model of every enabled provider (the same list as the New Agent dialog). A model that is no longer available stays visible as "(unavailable)". The change is saved through `PATCH /api/agents/:id/model`, which only accepts an enabled model of a configured, enabled provider.
+
+## Agent appearance
+
+Every agent has a small 3D character, shown in the chat header, the agent picker, the Agents list and the streaming row. It reacts to what the agent is doing: idle, thinking, talking, working (running tools), happy after a run, sad on errors. It falls back to the agent's emoji when WebGL isn't available, and honours reduced motion.
+
+- **Built-in character:** choose one of 8 preset looks, or tune the body shape, eyes, accessory and color in the **Appearance** editor on the Agents page, with a live preview. Agents without a saved look get a stable default derived from their id.
+- **Custom model:** upload your own `.glb` (glTF 2.0, up to 10 MB) from the same editor. It is stored under `AIDY_HOME/avatars` and served by `PUT` / `GET` / `DELETE /api/agents/:id/avatar`. The model is auto-fitted; animation clips named `idle`, `think`, `talk`, `work`, `happy` and `sad` play with the matching mood, otherwise moods become procedural body language. A model that fails to load falls back to the built-in character.
+- **By the agent itself:** the always-on `agent_set_appearance` tool lets an agent change only its own look. The Agent Identity step of onboarding uses it to offer a few looks and save your pick.
 
 ## Skills
 

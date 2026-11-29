@@ -23,6 +23,8 @@ Aidy talks to LLMs through a pluggable provider abstraction, so agents aren't lo
 | Ollama        | OpenAI-compatible  | none — local (`localhost:11434/v1`) |
 | LM Studio     | OpenAI-compatible  | none — local (`localhost:1234/v1`)  |
 
+MiniMax's recommended model is MiniMax-M3.1-Flash (1M context), with thinking-effort control (see [Thinking effort](./agents.md#thinking-effort)).
+
 This is bring-your-own-key (BYOK): Aidy never bills you for model usage — you connect your own account and Aidy calls it directly.
 
 ## Local providers (Ollama, LM Studio)
@@ -45,6 +47,10 @@ Then: **Settings → Providers → Ollama (or LM Studio) → Discover models →
 ## Custom providers
 
 Any OpenAI-compatible, Anthropic, or Gemini-compatible endpoint can be added through **Add Custom** — provide an ID, display name, base URL, and (optionally) the name of an environment variable holding the API key.
+
+## Default provider
+
+The chat stays behind the "Connect your first AI provider" screen until the default points at a configured provider. Adding or editing a provider, in onboarding or in **Settings → Providers**, keeps a valid default and otherwise sets the saved provider's recommended model as the default.
 
 ## Per-model pricing overrides
 
