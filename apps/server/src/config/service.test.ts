@@ -263,3 +263,50 @@ describe('AppConfigService channel reconciler', () => {
     });
   });
 });
+
+describe('AppConfigService.refreshAgentsFromDisk', () => {
+  let dir: string;
+  let configPath: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-config-refresh-'));
+    configPath = path.join(dir, 'aidy.json');
+    fs.writeFileSync(configPath, JSON.stringify(baseConfig()), 'utf-8');
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('picks up an agent change written straight to the file', async () => {
+    const service = new AppConfigService({
+      configPath,
+      templatePath: configPath,
+      providers: stubProviders(),
+      agents: stubAgents(),
+    });
+    await service.load();
+
+    // What the agent registry does for a per-agent edit (tools, model...).
+    const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    onDisk.agents[0].tools = ['web_search'];
+    fs.writeFileSync(configPath, JSON.stringify(onDisk), 'utf-8');
+    expect(service.getConfig().agents[0]?.tools).toBeUndefined();
+
+    service.refreshAgentsFromDisk();
+    expect(service.getConfig().agents[0]?.tools).toEqual(['web_search']);
+  });
+
+  it('keeps the cache when the file cannot be read', async () => {
+    const service = new AppConfigService({
+      configPath,
+      templatePath: configPath,
+      providers: stubProviders(),
+      agents: stubAgents(),
+    });
+    await service.load();
+    fs.writeFileSync(configPath, '{ not json', 'utf-8');
+    service.refreshAgentsFromDisk();
+    expect(service.getConfig().agents[0]?.id).toBe('default');
+  });
+});

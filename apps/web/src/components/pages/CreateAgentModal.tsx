@@ -12,6 +12,7 @@ import {
   type PersonalityPreset,
 } from '@aidyagent/shared-types';
 import { Modal } from '../ui/Modal';
+import { listModelOptions } from '../../lib/model-options';
 import { PersonalityPresetCard } from './PersonalityPresetCard';
 import {
   createAgent,
@@ -65,20 +66,7 @@ export function CreateAgentModal(props: Props) {
 
   const clearPreset = () => setSelectedPresetId(null);
 
-  const allModels = (): { label: string; value: string }[] => {
-    const out: { label: string; value: string }[] = [];
-    for (const p of props.providers) {
-      for (const m of p.models ?? []) {
-        if (m.enabled !== false) {
-          out.push({
-            label: `${m.name} (${p.name})`,
-            value: `${p.id}/${m.id}`,
-          });
-        }
-      }
-    }
-    return out;
-  };
+  const allModels = () => listModelOptions(props.providers);
 
   const isValid = () =>
     name().trim().length > 0 &&

@@ -314,3 +314,9 @@ export type AnthropicOAuthTokens = {
   expiresAt: number;
   scope?: string;
 };
+
+/** One choice in a model picker: "Model name (Provider)" → "providerId/modelId". */
+export type ModelOption = {
+  label: string;
+  value: string;
+};

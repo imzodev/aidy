@@ -239,6 +239,22 @@ export class AppConfigService {
     return parsed;
   }
 
+  /**
+   * Re-read just the agents from aidy.json into the cached config, after the
+   * agent registry wrote a per-agent change (tools, model, identity...) to
+   * the file directly. Keeps GET /config, and the Settings save built from
+   * it, from carrying stale agents.
+   */
+  refreshAgentsFromDisk(): void {
+    if (!this.currentConfig) return;
+    try {
+      const fresh = this.readConfigFile(this.configPath);
+      this.currentConfig = { ...this.currentConfig, agents: fresh.agents };
+    } catch {
+      // An unreadable file is reported by the next load or save; keep the cache.
+    }
+  }
+
   async reload(): Promise<AidyAppConfig> {
     return this.load();
   }
