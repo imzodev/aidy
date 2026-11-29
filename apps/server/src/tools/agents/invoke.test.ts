@@ -257,14 +257,15 @@ describe('agents_invoke tool', () => {
 
   // ── Integration: createAgentTools returns all expected tools ─────────────────
 
-  it('createAgentTools returns agents_list, agents_create, and agents_invoke', () => {
+  it('createAgentTools returns the agent tools, including agent_set_appearance', () => {
     const tools = createAgentTools(makeDeps({}));
     const names = tools.map((t) => t.name);
     expect(names).toContain('agents_list');
     expect(names).toContain('agents_create');
+    expect(names).toContain('agent_set_appearance');
     expect(names).toContain('agents_invoke');
     expect(names).toContain('agents_invoke_await');
-    expect(names).toHaveLength(4);
+    expect(names).toHaveLength(5);
   });
 });
 
