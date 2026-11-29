@@ -40,6 +40,7 @@ import { usageRoutes } from './routes/usage';
 import { configRoutes } from './routes/config';
 import { providerRoutes } from './routes/providers';
 import { agentRoutes } from './routes/agents';
+import { AgentAvatarStore } from './agents/avatar-store';
 import { memoryRoutes } from './routes/memories';
 import { runStreamRoutes } from './routes/runs';
 import { schedulerRoutes } from './routes/scheduler';
@@ -865,6 +866,7 @@ export async function buildApp() {
         agentRegistry: services.agents,
         personalityService: services.personality,
         authMiddleware,
+        avatarStore: new AgentAvatarStore(path.join(env.AIDY_HOME, 'avatars')),
       });
 
       // Register skill routes

@@ -90,6 +90,10 @@ const HexColorSchema = z
   .regex(AGENT_IDENTITY_HEX_COLOR_PATTERN)
   .transform((v) => v as `#${string}`);
 
+/** The path of an agent's uploaded .glb, with an optional cache-buster. */
+export const AGENT_AVATAR_PATH_PATTERN =
+  /^\/api\/agents\/[A-Za-z0-9_.-]+\/avatar(\?v=\d+)?$/;
+
 /**
  * Identity avatar asset schema
  *
@@ -104,7 +108,12 @@ export const IdentityAssetSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('model3d'),
-    url: z.string().url(),
+    // An absolute URL, or the server's own upload route (relative, so it
+    // works behind any host name).
+    url: z.union([
+      z.string().url(),
+      z.string().regex(AGENT_AVATAR_PATH_PATTERN),
+    ]),
     format: z.enum(['gltf', 'glb']),
   }),
 ]);

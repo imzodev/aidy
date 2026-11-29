@@ -37,6 +37,11 @@ export type AppearanceEditorProps = {
   error?: string | null;
   /** Receives the full identity to store (the server replaces it whole). */
   onSave: (identity: AgentIdentity) => void;
+  /** Upload a custom .glb; omitted = no custom-model row. */
+  onUploadModel?: (file: File) => void;
+  onRemoveModel?: () => void;
+  /** An upload or removal is in progress. */
+  modelBusy?: boolean;
 };
 
 /** What the chat knows about the run, from which the mood is derived. */
@@ -53,6 +58,8 @@ export type LiveAvatarOptions = {
   character: AgentCharacter;
   mood: AvatarMood;
   theme: AvatarTheme;
+  /** A custom .glb (blob or absolute URL) shown instead of the character. */
+  modelUrl?: string | undefined;
 };
 
 /** A mounted live avatar. */
@@ -60,6 +67,7 @@ export type LiveAvatarHandle = {
   setMood: (mood: AvatarMood) => void;
   setCharacter: (character: AgentCharacter) => void;
   setTheme: (theme: AvatarTheme) => void;
+  setModelUrl: (url: string | undefined) => void;
   dispose: () => void;
 };
 

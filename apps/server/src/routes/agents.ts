@@ -13,9 +13,16 @@ import { PERSONALITY_FILES } from '../agents/personality-service';
 import {
   AGENT_PERSONALITY_PRESETS,
   REASONING_EFFORT_VALUES,
+  resolveAgentCharacter,
 } from '@aidyagent/shared-types';
 import { IdentitySchema } from '../agents/schema';
 import { requireAuth } from '../middleware/require-auth';
+import {
+  AGENT_AVATAR_MAX_BYTES,
+  agentAvatarUrl,
+  validateGlb,
+  type AgentAvatarStore,
+} from '../agents/avatar-store';
 
 /**
  * Agent routes options
@@ -24,13 +31,16 @@ export type AgentRoutesOptions = {
   agentRegistry: AgentRegistry;
   personalityService: AgentPersonalityService;
   authMiddleware: AuthMiddleware;
+  /** Custom .glb avatars; the upload routes are off without it. */
+  avatarStore?: AgentAvatarStore;
 };
 
 export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
   app,
   options,
 ) => {
-  const { agentRegistry, personalityService, authMiddleware } = options;
+  const { agentRegistry, personalityService, authMiddleware, avatarStore } =
+    options;
 
   app.addHook(
     'preHandler',
@@ -148,6 +158,7 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
       return { error: 'Agent not found', agentId };
     }
     await personalityService?.deleteWorkspace(agentId).catch(() => {});
+    await avatarStore?.remove(agentId).catch(() => {});
     return { deleted };
   });
 
@@ -366,4 +377,85 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
 
     return result;
   });
+  if (avatarStore) {
+    /**
+     * PUT /agents/:agentId/avatar
+     * Upload a custom 3D avatar (.glb). Body: { data: base64 }.
+     * Points identity.avatar at the stored file.
+     */
+    app.put(
+      '/agents/:agentId/avatar',
+      { bodyLimit: Math.ceil(AGENT_AVATAR_MAX_BYTES * 1.4) + 1024 },
+      async (request, reply) => {
+        const { agentId } = request.params as { agentId: string };
+        const agent = agentRegistry.getAgent(agentId);
+        if (!agent) {
+          reply.code(404);
+          return { error: 'Agent not found', agentId };
+        }
+        const data = (request.body as { data?: unknown })?.data;
+        if (typeof data !== 'string' || !data) {
+          reply.code(400);
+          return { error: 'Invalid request: data must be a base64 string' };
+        }
+        const bytes = Buffer.from(data, 'base64');
+        const problem = validateGlb(bytes);
+        if (problem) {
+          reply.code(problem.startsWith('File is too large') ? 413 : 415);
+          return { error: problem };
+        }
+        await avatarStore.save(agentId, bytes);
+        const current = agent.identity;
+        const identity: AgentIdentity = {
+          ...current,
+          emoji: current?.emoji ?? '🤖',
+          accentColor:
+            current?.accentColor ?? resolveAgentCharacter(agent).bodyColor,
+          avatar: {
+            kind: 'model3d',
+            url: agentAvatarUrl(agentId, Date.now()),
+            format: 'glb',
+          },
+        };
+        return agentRegistry.updateAgentIdentity(agentId, identity);
+      },
+    );
+
+    /**
+     * GET /agents/:agentId/avatar
+     * The agent's uploaded .glb.
+     */
+    app.get('/agents/:agentId/avatar', async (request, reply) => {
+      const { agentId } = request.params as { agentId: string };
+      if (!agentRegistry.hasAgent(agentId)) {
+        reply.code(404);
+        return { error: 'Agent not found', agentId };
+      }
+      const bytes = await avatarStore.read(agentId);
+      if (!bytes) {
+        reply.code(404);
+        return { error: 'No custom avatar', agentId };
+      }
+      reply.header('Cache-Control', 'private, max-age=31536000, immutable');
+      reply.type('model/gltf-binary');
+      return bytes;
+    });
+
+    /**
+     * DELETE /agents/:agentId/avatar
+     * Remove the uploaded .glb and go back to the built-in character.
+     */
+    app.delete('/agents/:agentId/avatar', async (request, reply) => {
+      const { agentId } = request.params as { agentId: string };
+      const agent = agentRegistry.getAgent(agentId);
+      if (!agent) {
+        reply.code(404);
+        return { error: 'Agent not found', agentId };
+      }
+      await avatarStore.remove(agentId);
+      if (!agent.identity?.avatar) return agentRegistry.getAgent(agentId);
+      const { avatar: _avatar, ...rest } = agent.identity;
+      return agentRegistry.updateAgentIdentity(agentId, rest);
+    });
+  }
 };

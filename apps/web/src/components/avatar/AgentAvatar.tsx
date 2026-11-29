@@ -17,6 +17,7 @@ import { useOptionalTheme } from '../../lib/theme';
 import {
   getSnapshot,
   loadRenderer,
+  resolveModelUrl,
   supportsWebGL,
 } from '../../lib/avatar/load-renderer';
 
@@ -42,6 +43,14 @@ export function AgentAvatar(props: AgentAvatarProps) {
         a.accessory === b.accessory,
     },
   );
+  // A custom .glb replaces the character, except in the editor preview
+  // (which passes `character` to show the look being edited).
+  const model = () => {
+    const avatar = props.agent?.identity?.avatar;
+    return !props.character && avatar?.kind === 'model3d'
+      ? avatar.url
+      : undefined;
+  };
   const [failed, setFailed] = createSignal(!supportsWebGL());
   const [snapshot, setSnapshot] = createSignal<string | undefined>();
   const [liveReady, setLiveReady] = createSignal(false);
@@ -71,13 +80,20 @@ export function AgentAvatar(props: AgentAvatarProps) {
 
   if (!props.live) {
     createEffect(
-      on([character, theme, failed], ([c, t, isFailed]) => {
+      on([character, theme, model, failed], ([c, t, m, isFailed]) => {
         if (isFailed) return;
         let current = true;
         onCleanup(() => (current = false));
-        getSnapshot(c, t).then(
+        getSnapshot(c, t, m).then(
           (url) => current && setSnapshot(url),
-          () => current && setFailed(true),
+          // A broken custom model falls back to the built-in character.
+          () =>
+            m
+              ? getSnapshot(c, t).then(
+                  (url) => current && setSnapshot(url),
+                  () => current && setFailed(true),
+                )
+              : current && setFailed(true),
         );
       }),
     );
@@ -95,13 +111,18 @@ export function AgentAvatar(props: AgentAvatarProps) {
       handle = undefined;
     });
     loadRenderer().then(
-      (mod) => {
+      async (mod) => {
+        const stored = model();
+        const modelUrl = stored
+          ? await resolveModelUrl(stored).catch(() => undefined)
+          : undefined;
         if (disposed || !canvas) return;
         try {
           handle = mod.mountLiveAvatar(canvas, {
             character: character(),
             mood: props.mood ?? 'idle',
             theme: theme(),
+            modelUrl,
           });
           setLiveReady(true);
         } catch {
@@ -111,6 +132,24 @@ export function AgentAvatar(props: AgentAvatarProps) {
       () => setFailed(true),
     );
   });
+
+  createEffect(
+    on(
+      model,
+      (stored) => {
+        if (!liveReady()) return;
+        if (!stored) {
+          handle?.setModelUrl(undefined);
+          return;
+        }
+        resolveModelUrl(stored).then(
+          (url) => handle?.setModelUrl(url),
+          () => handle?.setModelUrl(undefined),
+        );
+      },
+      { defer: true },
+    ),
+  );
 
   createEffect(
     on(
