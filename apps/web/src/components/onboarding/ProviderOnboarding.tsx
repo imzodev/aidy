@@ -23,6 +23,7 @@ import { useConfig } from '../settings/hooks/useConfig';
 import type { AppConfig, ProviderConfig } from '../../lib/api';
 import type { ProviderPreset } from '@aidyagent/shared-types';
 import { PROVIDER_PRESETS } from '@aidyagent/shared-types';
+import { ensureDefaultProvider } from '../../lib/default-provider';
 
 interface ProviderOnboardingProps {
   /**
@@ -55,17 +56,6 @@ export function ProviderOnboarding(props: ProviderOnboardingProps) {
     }
   };
 
-  // Pick the default model for a freshly-configured provider: the preset's
-  // recommended model when it is enabled, otherwise the first enabled model.
-  const pickDefaultModel = (provider: ProviderConfig): string | undefined => {
-    const enabled = provider.models.filter((m) => m.enabled !== false);
-    const preset = PROVIDER_PRESETS.find((p) => p.id === provider.id);
-    if (preset && enabled.some((m) => m.id === preset.recommendedModel)) {
-      return preset.recommendedModel;
-    }
-    return enabled[0]?.id;
-  };
-
   const handleSavePreset = async (providers: ProviderConfig[]) => {
     const cfg = config();
     if (!cfg || providers.length === 0) {
@@ -85,29 +75,12 @@ export function ProviderOnboarding(props: ProviderOnboardingProps) {
       }
     }
 
-    // Set the project default from the first configured provider when the
-    // install has no default yet, so the model-less seeded agent becomes
-    // usable immediately after onboarding. Also stamp the chosen model onto
-    // any model-less agent, so the config JSON carries an explicit
-    // "providerId/modelId" instead of relying on the runtime default fallback.
-    let defaults = cfg.defaults;
-    let agents = cfg.agents;
-    if (!defaults.providerId || !defaults.modelId) {
-      const primary = providers[0]!;
-      const modelId = pickDefaultModel(primary);
-      if (modelId) {
-        const model = `${primary.id}/${modelId}`;
-        defaults = { ...defaults, providerId: primary.id, modelId };
-        agents = cfg.agents.map((a) => (a.model ? a : { ...a, model }));
-      }
-    }
-
-    const updated = {
-      ...cfg,
-      providers: merged,
-      defaults,
-      agents,
-    } as AppConfig;
+    // The chat stays behind this screen until the project default points at
+    // a configured provider, so set (or repair) it from the one just saved.
+    const updated = ensureDefaultProvider(
+      { ...cfg, providers: merged } as AppConfig,
+      providers[0]?.id,
+    );
 
     await updateConfigData(updated);
     setSelectedPreset(null);
