@@ -1,0 +1,91 @@
+.showcase {
+  position: relative;
+  height: 420vh;
+}
+.showcase-sticky {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  min-height: 640px;
+  display: grid;
+  grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.6fr);
+  align-items: center;
+  gap: 56px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 72px 32px 24px;
+}
+.showcase-copy {
+  min-height: 300px;
+}
+.showcase-tag {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.showcase-copy h2 {
+  font-size: clamp(36px, 4.6vw, 64px);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+}
+.showcase-copy p {
+  margin-top: 18px;
+  max-width: 420px;
+  font-size: 19px;
+  line-height: 1.42;
+  color: var(--text-secondary);
+}
+.showcase-dots {
+  display: flex;
+  gap: 8px;
+  margin-top: 32px;
+}
+.showcase-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--fill-strong);
+  transition:
+    width 0.4s,
+    background 0.4s;
+}
+.showcase-dots .is-on {
+  width: 28px;
+  background: var(--accent);
+}
+.showcase-stage {
+  min-width: 0;
+}
+.showcase-screen {
+  height: 100%;
+}
+
+@media (max-width: 900px) {
+  .showcase {
+    height: 360vh;
+  }
+  .showcase-sticky {
+    grid-template-columns: 1fr;
+    align-content: center;
+    gap: 20px;
+    padding: 80px 16px 16px;
+  }
+  .showcase-copy {
+    min-height: 0;
+    text-align: center;
+  }
+  .showcase-copy p {
+    margin-inline: auto;
+    font-size: 16px;
+  }
+  .showcase-dots {
+    justify-content: center;
+    margin-top: 16px;
+  }
+}

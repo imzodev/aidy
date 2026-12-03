@@ -2,10 +2,9 @@
 @import './styles/navbar.css';
 @import './styles/buttons.css';
 @import './styles/hero.css';
+@import './styles/app-window.css';
+@import './styles/showcase.css';
 @import './styles/bento.css';
-@import './styles/story.css';
-@import './styles/story-panels.css';
-@import './styles/story-mobile.css';
 @import './styles/sections.css';
 @import './styles/footer.css';
 @import './styles/motion.css';
