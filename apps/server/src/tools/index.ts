@@ -36,6 +36,7 @@ import type { MemoryToolDeps } from './memory';
 import { presentChoicesTool } from './present-choices';
 import { renderUiTool } from './render-ui';
 import { updateUiTool } from './update-ui';
+import { renderAppTool } from './render-app';
 import { createTaskTools } from './tasks';
 import type { PulseToolDeps } from './pulses';
 import { createPulseTools } from './pulses';
@@ -219,6 +220,7 @@ export function createBuiltinToolRegistry(
   registry.register(presentChoicesTool);
   registry.register(renderUiTool);
   registry.register(updateUiTool);
+  registry.register(renderAppTool);
 
   return registry;
 }

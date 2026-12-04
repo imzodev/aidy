@@ -66,9 +66,10 @@ import {
 } from './lib/api';
 import { ProviderOnboarding } from './components/onboarding/ProviderOnboarding';
 import type { ChoicesEvent } from '@aidyagent/shared-types';
-import { formatUiResponse } from '@aidyagent/shared-types';
+import { formatAppResponse, formatUiResponse } from '@aidyagent/shared-types';
 import { ChoicesCard } from './components/ChoicesCard';
 import { UiCard } from './components/ui-tree/UiCard';
+import { AppFrame } from './components/ui-tree/AppFrame';
 import { PausedRunNotice } from './components/PausedRunNotice';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
 import {
@@ -1571,26 +1572,45 @@ function AppContent(props: AppContentProps) {
                   };
                   return (
                     <Show
-                      when={c().ui}
+                      when={c().app}
                       fallback={
-                        <ChoicesCard
-                          question={c().question}
-                          choices={c().choices}
-                          onSelect={(choice) => {
-                            setCurrentChoices(null);
-                            handleSubmit(choice, selectedAgentId());
-                          }}
-                          onDismiss={dismiss}
-                        />
+                        <Show
+                          when={c().ui}
+                          fallback={
+                            <ChoicesCard
+                              question={c().question}
+                              choices={c().choices}
+                              onSelect={(choice) => {
+                                setCurrentChoices(null);
+                                handleSubmit(choice, selectedAgentId());
+                              }}
+                              onDismiss={dismiss}
+                            />
+                          }
+                        >
+                          {(ui) => (
+                            <UiCard
+                              spec={ui()}
+                              onRespond={(response) => {
+                                setCurrentChoices(null);
+                                handleSubmit(
+                                  formatUiResponse(ui(), response),
+                                  selectedAgentId(),
+                                );
+                              }}
+                              onDismiss={dismiss}
+                            />
+                          )}
+                        </Show>
                       }
                     >
-                      {(ui) => (
-                        <UiCard
-                          spec={ui()}
-                          onRespond={(response) => {
+                      {(appSpec) => (
+                        <AppFrame
+                          spec={appSpec()}
+                          onSubmit={(data) => {
                             setCurrentChoices(null);
                             handleSubmit(
-                              formatUiResponse(ui(), response),
+                              formatAppResponse(appSpec(), data),
                               selectedAgentId(),
                             );
                           }}

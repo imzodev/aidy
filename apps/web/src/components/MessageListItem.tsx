@@ -6,7 +6,11 @@ import { MessageContent } from './MessageContent';
 import { ThinkingBlock } from './ThinkingBlock';
 import { ToolResultBlock } from './ToolBlocks';
 import { UiCard } from './ui-tree/UiCard';
-import { parseUiInterrupt, parseUiWidget } from '@aidyagent/shared-types';
+import {
+  parseAppInterrupt,
+  parseUiInterrupt,
+  parseUiWidget,
+} from '@aidyagent/shared-types';
 import { AttachmentList } from './AttachmentList';
 import { CopyButton } from './ui/CopyButton';
 import { Wordmark } from './ui/Wordmark';
@@ -147,28 +151,39 @@ export function MessageListItem(props: MessageListItemProps) {
                 fallback={<MessageContent content={props.message.content} />}
               >
                 <Show
-                  when={
-                    parseUiInterrupt(props.message.content) ??
-                    parseUiWidget(props.message.content)?.spec
-                  }
+                  when={parseAppInterrupt(props.message.content)}
                   fallback={
-                    <ToolResultBlock
-                      content={props.message.content}
-                      isMcp={isMcpTool(props.message)}
-                    />
-                  }
-                >
-                  {(spec) => (
                     <Show
-                      when={!props.supersededUi}
+                      when={
+                        parseUiInterrupt(props.message.content) ??
+                        parseUiWidget(props.message.content)?.spec
+                      }
                       fallback={
-                        <p class="text-xs text-text-muted">
-                          {spec().title ?? spec().id} · updated below
-                        </p>
+                        <ToolResultBlock
+                          content={props.message.content}
+                          isMcp={isMcpTool(props.message)}
+                        />
                       }
                     >
-                      <UiCard spec={spec()} readOnly />
+                      {(spec) => (
+                        <Show
+                          when={!props.supersededUi}
+                          fallback={
+                            <p class="text-xs text-text-muted">
+                              {spec().title ?? spec().id} · updated below
+                            </p>
+                          }
+                        >
+                          <UiCard spec={spec()} readOnly />
+                        </Show>
+                      )}
                     </Show>
+                  }
+                >
+                  {(app) => (
+                    <p class="text-xs text-text-muted">
+                      Interactive app · {app().title ?? app().id}
+                    </p>
                   )}
                 </Show>
               </Show>

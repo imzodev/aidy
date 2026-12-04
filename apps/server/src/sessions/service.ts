@@ -44,6 +44,7 @@ import type {
   ModelPricing,
   CompactionSummaryMetadata,
   UiSpec,
+  AppSpec,
 } from '@aidyagent/shared-types';
 import {
   estimateCost,
@@ -2355,19 +2356,29 @@ export class SessionMessageService {
                 try {
                   const parsed = JSON.parse(builtinResult.content);
                   const isUiInterrupt = parsed._type === 'INTERRUPT_UI';
-                  if (parsed._type === 'INTERRUPT_CHOICES' || isUiInterrupt) {
+                  const isAppInterrupt = parsed._type === 'INTERRUPT_APP';
+                  if (
+                    parsed._type === 'INTERRUPT_CHOICES' ||
+                    isUiInterrupt ||
+                    isAppInterrupt
+                  ) {
                     const interruptUi = isUiInterrupt
                       ? (parsed.ui as UiSpec)
                       : undefined;
-                    const interruptChoices: string[] = isUiInterrupt
-                      ? []
-                      : (parsed.choices as string[]);
+                    const interruptApp = isAppInterrupt
+                      ? (parsed.app as AppSpec)
+                      : undefined;
+                    const interruptChoices: string[] =
+                      isUiInterrupt || isAppInterrupt
+                        ? []
+                        : (parsed.choices as string[]);
                     // Emit choices event and stop the agentic loop
                     onStreamEvent({
                       type: 'choices',
                       question: parsed.question ?? undefined,
                       choices: interruptChoices,
                       ...(interruptUi !== undefined && { ui: interruptUi }),
+                      ...(interruptApp !== undefined && { app: interruptApp }),
                     });
                     // Mark the run as suspended (awaiting user input)
                     await this.markRunSucceeded(run, {
@@ -2387,6 +2398,9 @@ export class SessionMessageService {
                         choicesCount: interruptChoices.length,
                         ...(interruptUi !== undefined && {
                           uiId: interruptUi.id,
+                        }),
+                        ...(interruptApp !== undefined && {
+                          appId: interruptApp.id,
                         }),
                       },
                     }).catch(() => {});
@@ -2409,25 +2423,32 @@ export class SessionMessageService {
                       // The spec is stored with the message so the card can be
                       // redrawn from history after a reload.
                       content: JSON.stringify(
-                        isUiInterrupt
+                        isAppInterrupt
                           ? {
-                              _type: 'INTERRUPT_UI',
+                              _type: 'INTERRUPT_APP',
                               status: 'awaiting_user_input',
-                              ui: interruptUi,
+                              app: interruptApp,
                             }
-                          : {
-                              _type: 'INTERRUPT_CHOICES',
-                              status: 'awaiting_user_choice',
-                              question: parsed.question ?? null,
-                              choices: parsed.choices,
-                            },
+                          : isUiInterrupt
+                            ? {
+                                _type: 'INTERRUPT_UI',
+                                status: 'awaiting_user_input',
+                                ui: interruptUi,
+                              }
+                            : {
+                                _type: 'INTERRUPT_CHOICES',
+                                status: 'awaiting_user_choice',
+                                question: parsed.question ?? null,
+                                choices: parsed.choices,
+                              },
                       ),
                       toolCallId: tc.id,
                       metadata: {
                         toolName: tc.name,
-                        interrupt: isUiInterrupt
-                          ? 'awaiting_user_input'
-                          : 'awaiting_user_choice',
+                        interrupt:
+                          isUiInterrupt || isAppInterrupt
+                            ? 'awaiting_user_input'
+                            : 'awaiting_user_choice',
                       },
                     }).catch((err: unknown) => {
                       // Non-fatal: if persisting fails the next turn will

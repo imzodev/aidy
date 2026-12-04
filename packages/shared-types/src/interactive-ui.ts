@@ -284,3 +284,76 @@ export function supersededWidgets(contents: readonly string[]): Set<number> {
     widgets.filter((w) => latest.get(w.id) !== w.index).map((w) => w.index),
   );
 }
+
+export const APP_LIMITS = {
+  maxHtml: 60_000,
+  minHeight: 120,
+  maxHeight: 800,
+  defaultHeight: 360,
+  maxSubmitChars: 20_000,
+} as const;
+
+/** A one-off custom app (HTML/CSS/JS) the agent shows in a locked-down frame. */
+export type AppSpec = {
+  id: string;
+  title?: string;
+  html: string;
+  height?: number;
+};
+
+export const AppSpecSchema: z.ZodType<AppSpec> = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'id must be a short slug'),
+  title: z.string().max(120).optional(),
+  html: z.string().min(1).max(APP_LIMITS.maxHtml),
+  height: z
+    .number()
+    .int()
+    .min(APP_LIMITS.minHeight)
+    .max(APP_LIMITS.maxHeight)
+    .optional(),
+}) as z.ZodType<AppSpec>;
+
+export type AppSpecParseResult =
+  | { ok: true; spec: AppSpec }
+  | { ok: false; error: string };
+
+export function parseAppSpec(input: unknown): AppSpecParseResult {
+  const parsed = AppSpecSchema.safeParse(input);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue?.path.join('.') || 'spec';
+    return { ok: false, error: `${where}: ${issue?.message ?? 'invalid'}` };
+  }
+  return { ok: true, spec: parsed.data };
+}
+
+/** Reads the app back out of a persisted render_app tool message. */
+export function parseAppInterrupt(content: string): AppSpec | undefined {
+  if (!content.includes('INTERRUPT_APP')) return undefined;
+  try {
+    const data: unknown = JSON.parse(content);
+    if (typeof data !== 'object' || data === null) return undefined;
+    const record = data as { _type?: unknown; app?: unknown };
+    if (record._type !== 'INTERRUPT_APP') return undefined;
+    const parsed = parseAppSpec(record.app);
+    return parsed.ok ? parsed.spec : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Props of the web component that hosts an AppSpec. */
+export type AppFrameProps = {
+  spec: AppSpec;
+  onSubmit: (data: unknown) => void;
+  onDismiss?: () => void;
+};
+
+/** Turns what the app submitted into the follow-up message for the agent. */
+export function formatAppResponse(spec: AppSpec, data: unknown): string {
+  let json = JSON.stringify(data) ?? 'null';
+  if (json.length > APP_LIMITS.maxSubmitChars) {
+    json = `${json.slice(0, APP_LIMITS.maxSubmitChars)}… (truncated)`;
+  }
+  return `Submitted app "${spec.title ?? spec.id}" (app:${spec.id}).\n${json}`;
+}

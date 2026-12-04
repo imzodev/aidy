@@ -358,6 +358,15 @@ export const updateUiMeta: ToolMeta = {
     'Use it to refresh a dashboard, status board or progress view without opening a new card.',
 };
 
+export const renderAppMeta: ToolMeta = {
+  name: 'render_app',
+  category: 'UI',
+  description:
+    'Show the user a custom mini-app you write yourself (HTML + CSS + JS in one fragment) and wait for the result. ' +
+    'Use only when render_ui cannot express it — e.g. a drag-and-drop planner, a canvas, a calculator. ' +
+    'The app runs in a sandbox with no network; it returns data by calling aidy.submit(json).',
+};
+
 // ── Memory ─────────────────────────────────────────────────────────────────────
 
 export const memorySaveMeta: ToolMeta = {
@@ -914,6 +923,7 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   presentChoicesMeta,
   renderUiMeta,
   updateUiMeta,
+  renderAppMeta,
   memorySaveMeta,
   memorySearchMeta,
   memoryDeleteMeta,

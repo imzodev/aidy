@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APP_LIMITS,
+  formatAppResponse,
   formatUiResponse,
+  parseAppInterrupt,
+  parseAppSpec,
   parseUiInterrupt,
   parseUiSpec,
   parseUiWidget,
@@ -124,5 +128,33 @@ describe('live widgets', () => {
       widget('UI_UPDATE', 'kpi', '2'),
     ];
     expect([...supersededWidgets(contents)]).toEqual([0]);
+  });
+});
+
+describe('apps', () => {
+  const app = { id: 'planner', title: 'Planner', html: '<b>hi</b>' };
+
+  it('validates and bounds the html', () => {
+    expect(parseAppSpec(app).ok).toBe(true);
+    expect(parseAppSpec({ ...app, html: '' }).ok).toBe(false);
+    expect(
+      parseAppSpec({ ...app, html: 'x'.repeat(APP_LIMITS.maxHtml + 1) }).ok,
+    ).toBe(false);
+    expect(parseAppSpec({ ...app, height: 5000 }).ok).toBe(false);
+  });
+
+  it('round-trips a persisted message', () => {
+    const content = JSON.stringify({ _type: 'INTERRUPT_APP', app });
+    expect(parseAppInterrupt(content)?.id).toBe('planner');
+    expect(parseAppInterrupt('{"_type":"INTERRUPT_UI"}')).toBeUndefined();
+  });
+
+  it('formats and truncates what the app submitted', () => {
+    expect(formatAppResponse(app, { seats: 4 })).toContain('{"seats":4}');
+    const big = formatAppResponse(
+      app,
+      'y'.repeat(APP_LIMITS.maxSubmitChars * 2),
+    );
+    expect(big).toContain('(truncated)');
   });
 });
