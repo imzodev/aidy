@@ -5,6 +5,8 @@ import type { SessionMessage } from '../lib/api';
 import { MessageContent } from './MessageContent';
 import { ThinkingBlock } from './ThinkingBlock';
 import { ToolResultBlock } from './ToolBlocks';
+import { UiCard } from './ui-tree/UiCard';
+import { parseUiInterrupt } from '@aidyagent/shared-types';
 import { AttachmentList } from './AttachmentList';
 import { CopyButton } from './ui/CopyButton';
 import { Wordmark } from './ui/Wordmark';
@@ -142,10 +144,17 @@ export function MessageListItem(props: MessageListItemProps) {
                 when={props.message.role === 'tool'}
                 fallback={<MessageContent content={props.message.content} />}
               >
-                <ToolResultBlock
-                  content={props.message.content}
-                  isMcp={isMcpTool(props.message)}
-                />
+                <Show
+                  when={parseUiInterrupt(props.message.content)}
+                  fallback={
+                    <ToolResultBlock
+                      content={props.message.content}
+                      isMcp={isMcpTool(props.message)}
+                    />
+                  }
+                >
+                  {(spec) => <UiCard spec={spec()} readOnly />}
+                </Show>
               </Show>
               <Show when={props.message.attachments?.length}>
                 <AttachmentList attachments={props.message.attachments!} />

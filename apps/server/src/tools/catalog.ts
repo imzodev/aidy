@@ -340,6 +340,16 @@ export const presentChoicesMeta: ToolMeta = {
     'Do NOT use for open-ended questions.',
 };
 
+export const renderUiMeta: ToolMeta = {
+  name: 'render_ui',
+  category: 'UI',
+  description:
+    'Show the user an interactive UI inside the chat and wait for their answer: a form to fill in, ' +
+    'an approve/reject card, a table to pick rows from, or a stat/chart view. ' +
+    'Use it instead of asking several questions in text, or to get approval before a consequential action. ' +
+    'The run pauses; the user\'s submitted values arrive as their next message.',
+};
+
 // ── Memory ─────────────────────────────────────────────────────────────────────
 
 export const memorySaveMeta: ToolMeta = {
@@ -894,6 +904,7 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   addonListQueriesMeta,
   addonRunMeta,
   presentChoicesMeta,
+  renderUiMeta,
   memorySaveMeta,
   memorySearchMeta,
   memoryDeleteMeta,

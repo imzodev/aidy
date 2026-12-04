@@ -1,3 +1,5 @@
+import type { UiSpec } from './interactive-ui.js';
+
 /**
  * Arguments passed by the LLM when it calls the present_choices native tool.
  */
@@ -6,6 +8,8 @@ export type PresentChoicesArgs = {
   question?: string;
   /** Between 2 and 6 labelled options */
   choices: string[];
+  /** Set by render_ui: an interactive UI to show instead of plain choices. */
+  ui?: UiSpec;
 };
 
 /**

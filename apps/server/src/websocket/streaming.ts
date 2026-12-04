@@ -19,6 +19,7 @@ import {
   type SessionStreamEnd,
   type SessionStreamError,
   type SessionRunChoicesEvent,
+  type UiSpec,
   createWSMessage,
 } from '@aidyagent/shared-types';
 
@@ -170,6 +171,7 @@ export function mapRunEventToStreamEvent(
         agentId: event.agentId,
         question: event.data.question as string | undefined,
         choices: event.data.choices as string[],
+        ...(event.data.ui !== undefined && { ui: event.data.ui as UiSpec }),
       }) as SessionRunChoicesEvent;
     }
 

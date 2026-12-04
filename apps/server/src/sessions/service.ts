@@ -43,6 +43,7 @@ import type {
   SessionType,
   ModelPricing,
   CompactionSummaryMetadata,
+  UiSpec,
 } from '@aidyagent/shared-types';
 import {
   estimateCost,
@@ -2353,12 +2354,20 @@ export class SessionMessageService {
               if (builtinResult.ok) {
                 try {
                   const parsed = JSON.parse(builtinResult.content);
-                  if (parsed._type === 'INTERRUPT_CHOICES') {
+                  const isUiInterrupt = parsed._type === 'INTERRUPT_UI';
+                  if (parsed._type === 'INTERRUPT_CHOICES' || isUiInterrupt) {
+                    const interruptUi = isUiInterrupt
+                      ? (parsed.ui as UiSpec)
+                      : undefined;
+                    const interruptChoices: string[] = isUiInterrupt
+                      ? []
+                      : (parsed.choices as string[]);
                     // Emit choices event and stop the agentic loop
                     onStreamEvent({
                       type: 'choices',
                       question: parsed.question ?? undefined,
-                      choices: parsed.choices as string[],
+                      choices: interruptChoices,
+                      ...(interruptUi !== undefined && { ui: interruptUi }),
                     });
                     // Mark the run as suspended (awaiting user input)
                     await this.markRunSucceeded(run, {
@@ -2375,7 +2384,10 @@ export class SessionMessageService {
                         model: finalModelId,
                         suspended: true,
                         choicesQuestion: parsed.question ?? null,
-                        choicesCount: (parsed.choices as string[]).length,
+                        choicesCount: interruptChoices.length,
+                        ...(interruptUi !== undefined && {
+                          uiId: interruptUi.id,
+                        }),
                       },
                     }).catch(() => {});
                     // Persist a synthetic tool result message so the conversation
@@ -2394,16 +2406,28 @@ export class SessionMessageService {
                       sessionId: input.sessionId,
                       runId: run.id,
                       role: 'tool',
-                      content: JSON.stringify({
-                        _type: 'INTERRUPT_CHOICES',
-                        status: 'awaiting_user_choice',
-                        question: parsed.question ?? null,
-                        choices: parsed.choices,
-                      }),
+                      // The spec is stored with the message so the card can be
+                      // redrawn from history after a reload.
+                      content: JSON.stringify(
+                        isUiInterrupt
+                          ? {
+                              _type: 'INTERRUPT_UI',
+                              status: 'awaiting_user_input',
+                              ui: interruptUi,
+                            }
+                          : {
+                              _type: 'INTERRUPT_CHOICES',
+                              status: 'awaiting_user_choice',
+                              question: parsed.question ?? null,
+                              choices: parsed.choices,
+                            },
+                      ),
                       toolCallId: tc.id,
                       metadata: {
                         toolName: tc.name,
-                        interrupt: 'awaiting_user_choice',
+                        interrupt: isUiInterrupt
+                          ? 'awaiting_user_input'
+                          : 'awaiting_user_choice',
                       },
                     }).catch((err: unknown) => {
                       // Non-fatal: if persisting fails the next turn will

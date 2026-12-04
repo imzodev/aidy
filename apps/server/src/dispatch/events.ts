@@ -1,5 +1,5 @@
 import { EventEmitter } from 'eventemitter3';
-import type { ChoicesEvent } from '@aidyagent/shared-types';
+import type { ChoicesEvent, UiSpec } from '@aidyagent/shared-types';
 
 /**
  * Run event types
@@ -344,6 +344,7 @@ export class RunEventEmitter {
     agentId: string;
     question?: string;
     choices: string[];
+    ui?: UiSpec;
   }): void {
     const payload: ChoicesEvent = {
       runId: params.runId,
@@ -351,6 +352,7 @@ export class RunEventEmitter {
       agentId: params.agentId,
       ...(params.question !== undefined ? { question: params.question } : {}),
       choices: params.choices,
+      ...(params.ui !== undefined ? { ui: params.ui } : {}),
     };
     this.emit({
       type: 'session.run.choices',
