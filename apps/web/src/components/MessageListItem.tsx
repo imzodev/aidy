@@ -6,7 +6,7 @@ import { MessageContent } from './MessageContent';
 import { ThinkingBlock } from './ThinkingBlock';
 import { ToolResultBlock } from './ToolBlocks';
 import { UiCard } from './ui-tree/UiCard';
-import { parseUiInterrupt } from '@aidyagent/shared-types';
+import { parseUiInterrupt, parseUiWidget } from '@aidyagent/shared-types';
 import { AttachmentList } from './AttachmentList';
 import { CopyButton } from './ui/CopyButton';
 import { Wordmark } from './ui/Wordmark';
@@ -16,6 +16,8 @@ export type MessageListItemProps = {
   message: SessionMessage;
   /** The previous message in chronological order. Used for the date separator. */
   previous?: SessionMessage;
+  /** A newer message replaced this live widget; show a stub instead. */
+  supersededUi?: boolean;
 };
 
 function isMcpTool(message: SessionMessage): boolean {
@@ -145,7 +147,10 @@ export function MessageListItem(props: MessageListItemProps) {
                 fallback={<MessageContent content={props.message.content} />}
               >
                 <Show
-                  when={parseUiInterrupt(props.message.content)}
+                  when={
+                    parseUiInterrupt(props.message.content) ??
+                    parseUiWidget(props.message.content)?.spec
+                  }
                   fallback={
                     <ToolResultBlock
                       content={props.message.content}
@@ -153,7 +158,18 @@ export function MessageListItem(props: MessageListItemProps) {
                     />
                   }
                 >
-                  {(spec) => <UiCard spec={spec()} readOnly />}
+                  {(spec) => (
+                    <Show
+                      when={!props.supersededUi}
+                      fallback={
+                        <p class="text-xs text-text-muted">
+                          {spec().title ?? spec().id} · updated below
+                        </p>
+                      }
+                    >
+                      <UiCard spec={spec()} readOnly />
+                    </Show>
+                  )}
                 </Show>
               </Show>
               <Show when={props.message.attachments?.length}>

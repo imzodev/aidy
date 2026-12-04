@@ -237,3 +237,50 @@ export function parseUiInterrupt(content: string): UiSpec | undefined {
     return undefined;
   }
 }
+
+/** A live (non-blocking) widget, or a newer version of one. */
+export type UiWidgetMessage = {
+  kind: 'widget' | 'update';
+  spec: UiSpec;
+};
+
+/** Reads a persisted render_ui (live) / update_ui tool message. */
+export function parseUiWidget(content: string): UiWidgetMessage | undefined {
+  if (!content.includes('UI_WIDGET') && !content.includes('UI_UPDATE')) {
+    return undefined;
+  }
+  try {
+    const data: unknown = JSON.parse(content);
+    if (typeof data !== 'object' || data === null) return undefined;
+    const record = data as { _type?: unknown; ui?: unknown };
+    if (record._type !== 'UI_WIDGET' && record._type !== 'UI_UPDATE') {
+      return undefined;
+    }
+    const parsed = parseUiSpec(record.ui);
+    if (!parsed.ok) return undefined;
+    return {
+      kind: record._type === 'UI_WIDGET' ? 'widget' : 'update',
+      spec: parsed.spec,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Indexes of widget messages that a later message with the same id replaced.
+ * Only the newest version of each widget is drawn in full.
+ */
+export function supersededWidgets(contents: readonly string[]): Set<number> {
+  const latest = new Map<string, number>();
+  const widgets: { index: number; id: string }[] = [];
+  contents.forEach((content, index) => {
+    const w = parseUiWidget(content);
+    if (!w) return;
+    widgets.push({ index, id: w.spec.id });
+    latest.set(w.spec.id, index);
+  });
+  return new Set(
+    widgets.filter((w) => latest.get(w.id) !== w.index).map((w) => w.index),
+  );
+}

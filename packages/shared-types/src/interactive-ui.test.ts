@@ -3,6 +3,8 @@ import {
   formatUiResponse,
   parseUiInterrupt,
   parseUiSpec,
+  parseUiWidget,
+  supersededWidgets,
   UI_LIMITS,
 } from './interactive-ui.js';
 
@@ -98,5 +100,29 @@ describe('parseUiInterrupt', () => {
   it('ignores other tool messages', () => {
     expect(parseUiInterrupt('{"_type":"INTERRUPT_CHOICES"}')).toBeUndefined();
     expect(parseUiInterrupt('not json INTERRUPT_UI')).toBeUndefined();
+  });
+});
+
+describe('live widgets', () => {
+  const widget = (type: string, id: string, value: string) =>
+    JSON.stringify({
+      _type: type,
+      ui: { id, root: { type: 'stat', label: 'Sales', value } },
+    });
+
+  it('parses widget and update messages', () => {
+    expect(parseUiWidget(widget('UI_WIDGET', 'kpi', '1'))?.kind).toBe('widget');
+    expect(parseUiWidget(widget('UI_UPDATE', 'kpi', '2'))?.kind).toBe('update');
+    expect(parseUiWidget('{"_type":"INTERRUPT_UI"}')).toBeUndefined();
+  });
+
+  it('marks only older versions of the same id as superseded', () => {
+    const contents = [
+      widget('UI_WIDGET', 'kpi', '1'),
+      'plain text',
+      widget('UI_WIDGET', 'other', '9'),
+      widget('UI_UPDATE', 'kpi', '2'),
+    ];
+    expect([...supersededWidgets(contents)]).toEqual([0]);
   });
 });

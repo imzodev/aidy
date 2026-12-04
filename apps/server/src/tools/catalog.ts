@@ -350,6 +350,14 @@ export const renderUiMeta: ToolMeta = {
     'The run pauses; the user\'s submitted values arrive as their next message.',
 };
 
+export const updateUiMeta: ToolMeta = {
+  name: 'update_ui',
+  category: 'UI',
+  description:
+    'Replace a live widget you showed earlier with render_ui (live: true), keeping the same id. ' +
+    'Use it to refresh a dashboard, status board or progress view without opening a new card.',
+};
+
 // ── Memory ─────────────────────────────────────────────────────────────────────
 
 export const memorySaveMeta: ToolMeta = {
@@ -905,6 +913,7 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   addonRunMeta,
   presentChoicesMeta,
   renderUiMeta,
+  updateUiMeta,
   memorySaveMeta,
   memorySearchMeta,
   memoryDeleteMeta,
