@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   APP_LIMITS,
   formatAppResponse,
+  formatSaveAppRequest,
   formatUiResponse,
   parseAppInterrupt,
   parseAppSpec,
@@ -156,5 +157,14 @@ describe('apps', () => {
       'y'.repeat(APP_LIMITS.maxSubmitChars * 2),
     );
     expect(big).toContain('(truncated)');
+  });
+});
+
+describe('formatSaveAppRequest', () => {
+  it('names the app and points the agent at addon_create', () => {
+    const text = formatSaveAppRequest({ id: 'planner', html: '<b/>' });
+    expect(text).toContain('app:planner');
+    expect(text).toContain('addon_create');
+    expect(text).toContain('sdk.storage');
   });
 });

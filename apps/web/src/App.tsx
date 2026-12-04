@@ -66,7 +66,11 @@ import {
 } from './lib/api';
 import { ProviderOnboarding } from './components/onboarding/ProviderOnboarding';
 import type { ChoicesEvent } from '@aidyagent/shared-types';
-import { formatAppResponse, formatUiResponse } from '@aidyagent/shared-types';
+import {
+  formatAppResponse,
+  formatSaveAppRequest,
+  formatUiResponse,
+} from '@aidyagent/shared-types';
 import { ChoicesCard } from './components/ChoicesCard';
 import { UiCard } from './components/ui-tree/UiCard';
 import { AppFrame } from './components/ui-tree/AppFrame';
@@ -1611,6 +1615,13 @@ function AppContent(props: AppContentProps) {
                             setCurrentChoices(null);
                             handleSubmit(
                               formatAppResponse(appSpec(), data),
+                              selectedAgentId(),
+                            );
+                          }}
+                          onSave={() => {
+                            setCurrentChoices(null);
+                            handleSubmit(
+                              formatSaveAppRequest(appSpec()),
                               selectedAgentId(),
                             );
                           }}

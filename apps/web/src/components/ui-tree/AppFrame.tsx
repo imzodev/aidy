@@ -1,5 +1,5 @@
 import { onCleanup, onMount } from 'solid-js';
-import { X } from 'lucide-solid';
+import { Puzzle, X } from 'lucide-solid';
 import type { AppFrameProps } from '@aidyagent/shared-types';
 import { appFrameHeight, buildAppDocument } from '../../lib/app-document';
 
@@ -31,16 +31,29 @@ export function AppFrame(props: AppFrameProps) {
         <p class="text-sm font-semibold text-text-primary">
           {props.spec.title ?? props.spec.id}
         </p>
-        {props.onDismiss && (
-          <button
-            type="button"
-            onClick={() => props.onDismiss?.()}
-            class="flex-shrink-0 p-1 rounded text-text-tertiary hover:text-text-primary hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-            aria-label="Dismiss"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        )}
+        <div class="flex items-center gap-1">
+          {props.onSave && (
+            <button
+              type="button"
+              onClick={() => props.onSave?.()}
+              class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              title="Ask the agent to keep this as a permanent addon"
+            >
+              <Puzzle class="w-3.5 h-3.5" />
+              Save as addon
+            </button>
+          )}
+          {props.onDismiss && (
+            <button
+              type="button"
+              onClick={() => props.onDismiss?.()}
+              class="flex-shrink-0 p-1 rounded text-text-tertiary hover:text-text-primary hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              aria-label="Dismiss"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
       <iframe
         ref={frame}

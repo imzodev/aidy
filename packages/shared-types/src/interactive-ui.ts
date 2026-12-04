@@ -346,6 +346,8 @@ export function parseAppInterrupt(content: string): AppSpec | undefined {
 export type AppFrameProps = {
   spec: AppSpec;
   onSubmit: (data: unknown) => void;
+  /** Asks the agent to turn this app into a permanent addon. */
+  onSave?: () => void;
   onDismiss?: () => void;
 };
 
@@ -356,4 +358,13 @@ export function formatAppResponse(spec: AppSpec, data: unknown): string {
     json = `${json.slice(0, APP_LIMITS.maxSubmitChars)}… (truncated)`;
   }
   return `Submitted app "${spec.title ?? spec.id}" (app:${spec.id}).\n${json}`;
+}
+
+/** The message the "Save as addon" button sends to the agent. */
+export function formatSaveAppRequest(spec: AppSpec): string {
+  return [
+    `Save the app "${spec.title ?? spec.id}" (app:${spec.id}) as a permanent addon using addon_create.`,
+    'Reuse its UI and logic, but replace aidy.submit(...) with the Aidy SDK: keep anything the user enters with sdk.storage.* (declare the tables), or use another SDK call if that fits better.',
+    'Pick a clear id and name, and request only the permissions it needs.',
+  ].join('\n');
 }
