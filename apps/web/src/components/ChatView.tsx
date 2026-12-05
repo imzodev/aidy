@@ -1,4 +1,4 @@
-import { Show, For, createEffect, onMount } from 'solid-js';
+import { Show, For, createEffect, createMemo, onMount } from 'solid-js';
 import { CircleStop, EyeOff } from 'lucide-solid';
 import type { SessionMessage } from '../lib/api';
 import type { QueuedMessage } from '../lib/types';
@@ -9,6 +9,7 @@ import { QueuedMessageCard } from './QueuedMessageCard';
 import { RunActivityBadge } from './RunActivityBadge';
 import type { RunActivityPhase } from './RunActivityBadge';
 import { MessageListItem } from './MessageListItem';
+import { supersededWidgets } from '@aidyagent/shared-types';
 import { LoadMoreControl } from './LoadMoreControl';
 import { MessageContent } from './MessageContent';
 import { Wordmark } from './ui/Wordmark';
@@ -65,6 +66,9 @@ type ChatViewProps = {
 };
 
 export function ChatView(props: ChatViewProps) {
+  const superseded = createMemo(() =>
+    supersededWidgets(props.messages.map((m) => m.content)),
+  );
   let bottomRef: HTMLDivElement | undefined;
   let scrollContainerRef: HTMLDivElement | undefined;
   let isUserScrolledUp = false;
@@ -279,6 +283,7 @@ export function ChatView(props: ChatViewProps) {
             <MessageListItem
               message={message}
               previous={index() > 0 ? props.messages[index() - 1] : undefined}
+              supersededUi={superseded().has(index())}
             />
           )}
         </For>

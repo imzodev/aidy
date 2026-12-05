@@ -1,5 +1,5 @@
 import type { SessionMessage, SessionRun } from '@aidyagent/db';
-import type { MessageOrigin } from '@aidyagent/shared-types';
+import type { AppSpec, MessageOrigin, UiSpec } from '@aidyagent/shared-types';
 import type { SessionMessageRecord, SessionRunRecord } from '../types';
 
 /**
@@ -65,7 +65,13 @@ export type SubmitMessageStreamingInput = SubmitMessageInput & {
           };
         }
       | { type: 'error'; error: { code: string; message: string } }
-      | { type: 'choices'; question?: string; choices: string[] },
+      | {
+          type: 'choices';
+          question?: string;
+          choices: string[];
+          ui?: UiSpec;
+          app?: AppSpec;
+        },
   ) => void;
 };
 

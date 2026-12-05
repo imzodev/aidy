@@ -5,6 +5,12 @@ import type { SessionMessage } from '../lib/api';
 import { MessageContent } from './MessageContent';
 import { ThinkingBlock } from './ThinkingBlock';
 import { ToolResultBlock } from './ToolBlocks';
+import { UiCard } from './ui-tree/UiCard';
+import {
+  parseAppInterrupt,
+  parseUiInterrupt,
+  parseUiWidget,
+} from '@aidyagent/shared-types';
 import { AttachmentList } from './AttachmentList';
 import { CopyButton } from './ui/CopyButton';
 import { Wordmark } from './ui/Wordmark';
@@ -14,6 +20,8 @@ export type MessageListItemProps = {
   message: SessionMessage;
   /** The previous message in chronological order. Used for the date separator. */
   previous?: SessionMessage;
+  /** A newer message replaced this live widget; show a stub instead. */
+  supersededUi?: boolean;
 };
 
 function isMcpTool(message: SessionMessage): boolean {
@@ -142,10 +150,42 @@ export function MessageListItem(props: MessageListItemProps) {
                 when={props.message.role === 'tool'}
                 fallback={<MessageContent content={props.message.content} />}
               >
-                <ToolResultBlock
-                  content={props.message.content}
-                  isMcp={isMcpTool(props.message)}
-                />
+                <Show
+                  when={parseAppInterrupt(props.message.content)}
+                  fallback={
+                    <Show
+                      when={
+                        parseUiInterrupt(props.message.content) ??
+                        parseUiWidget(props.message.content)?.spec
+                      }
+                      fallback={
+                        <ToolResultBlock
+                          content={props.message.content}
+                          isMcp={isMcpTool(props.message)}
+                        />
+                      }
+                    >
+                      {(spec) => (
+                        <Show
+                          when={!props.supersededUi}
+                          fallback={
+                            <p class="text-xs text-text-muted">
+                              {spec().title ?? spec().id} · updated below
+                            </p>
+                          }
+                        >
+                          <UiCard spec={spec()} readOnly />
+                        </Show>
+                      )}
+                    </Show>
+                  }
+                >
+                  {(app) => (
+                    <p class="text-xs text-text-muted">
+                      Interactive app · {app().title ?? app().id}
+                    </p>
+                  )}
+                </Show>
               </Show>
               <Show when={props.message.attachments?.length}>
                 <AttachmentList attachments={props.message.attachments!} />

@@ -787,6 +787,8 @@ export class SessionHandler {
                   question: event.question,
                 }),
                 choices: event.choices,
+                ...(event.ui !== undefined && { ui: event.ui }),
+                ...(event.app !== undefined && { app: event.app }),
               });
               break;
           }

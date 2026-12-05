@@ -1,3 +1,5 @@
+import type { AppSpec, UiSpec } from './interactive-ui.js';
+
 /**
  * Arguments passed by the LLM when it calls the present_choices native tool.
  */
@@ -18,4 +20,8 @@ export type ChoicesEvent = {
   agentId: string;
   question?: string;
   choices: string[];
+  /** Set by render_ui: an interactive UI to show instead of plain choices. */
+  ui?: UiSpec;
+  /** Set by render_app: a custom sandboxed app to show. */
+  app?: AppSpec;
 };

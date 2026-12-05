@@ -16,6 +16,7 @@ export * from './channels.js';
 export * from './providers-preset.js';
 export * from './providers.js';
 export * from './choices.js';
+export * from './interactive-ui.js';
 export * from './memory.js';
 export * from './pulses.js';
 export * from './tasks.js';
