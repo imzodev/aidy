@@ -28,7 +28,7 @@ export function buildAppDocument(
   const accent = dark ? '#0a84ff' : '#007aff';
   const fill = dark ? 'rgba(118,118,128,.24)' : 'rgba(120,120,128,.12)';
   const bridge = `window.aidy={submit:function(d){var s;try{s=JSON.parse(JSON.stringify(d===undefined?null:d))}catch(e){throw new Error('aidy.submit needs JSON-serializable data')}parent.postMessage({type:'AIDY_APP_SUBMIT',nonce:${JSON.stringify(nonce)},data:s},'*')}};`;
-  const base = `:root{color-scheme:${dark ? 'dark' : 'light'};--fg:${fg};--muted:${muted};--accent:${accent};--fill:${fill}}*{box-sizing:border-box}html,body{margin:0}body{padding:12px;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:transparent}button{font:inherit;cursor:pointer}`;
+  const base = `:root{color-scheme:${dark ? 'dark' : 'light'};--fg:${fg};--muted:${muted};--accent:${accent};--fill:${fill}}*{box-sizing:border-box}html{overflow:hidden}html,body{margin:0}body{height:100vh;overflow:auto;padding:12px;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:transparent}button{font:inherit;cursor:pointer}`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script>${bridge}</script><style>${base}</style></head><body>${spec.html}</body></html>`;
 }
 
