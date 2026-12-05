@@ -1247,7 +1247,7 @@ function AppContent(props: AppContentProps) {
   };
 
   return (
-    <div class="h-dvh flex overflow-hidden bg-gray-50 dark:bg-gray-900 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+    <div class="relative h-dvh flex overflow-hidden bg-gray-50 dark:bg-gray-900 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       {/* Sidebar */}
       <Sidebar
         sessions={sessionsQuery.data?.items || []}
