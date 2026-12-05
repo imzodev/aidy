@@ -9,7 +9,7 @@
  * The Go subscription splits its catalog across two endpoints based
  * on the upstream provider's native request format. This profile
  * covers the 6 models the OpenCode team routes through `/messages`:
- *   - MiniMax M3, MiniMax M2.7, MiniMax M2.5
+ *   - MiniMax M4, MiniMax M3, MiniMax M2.7, MiniMax M2.5
  *   - Qwen3.7 Max, Qwen3.7 Plus, Qwen3.6 Plus
  *
  * Auth is identical to the OpenAI-compatible side: a single Bearer

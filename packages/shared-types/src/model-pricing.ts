@@ -126,6 +126,11 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   },
 
   // MiniMax
+  'MiniMax-M4': {
+    promptPer1k: 0.0008,
+    completionPer1k: 0.0031,
+    cacheReadPer1k: 0.00005,
+  },
   'MiniMax-M3.1-Flash': {
     promptPer1k: 0.00015,
     completionPer1k: 0.0006,

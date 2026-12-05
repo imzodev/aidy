@@ -219,6 +219,13 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     icon: 'bi-stars',
     models: [
       {
+        id: 'MiniMax-M4',
+        name: 'MiniMax M4',
+        description:
+          'Flagship M-series for agentic coding, tool use, and long-context tasks',
+        contextWindow: 1000000,
+      },
+      {
         id: 'MiniMax-M3.1-Flash',
         name: 'MiniMax M3.1 Flash',
         description:
@@ -308,9 +315,14 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       // because the gateway explicitly rejects them on the OpenAI
       // endpoint (verified empirically).
       {
+        id: 'minimax-m4',
+        name: 'MiniMax M4',
+        description: 'Latest flagship, strong agentic coding',
+      },
+      {
         id: 'minimax-m3',
         name: 'MiniMax M3',
-        description: 'Latest, strong reasoning',
+        description: 'Strong reasoning',
       },
       {
         id: 'minimax-m2.7',
@@ -418,6 +430,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
  * models).
  */
 export const OPENCODE_GO_ANTHROPIC_MODEL_IDS: ReadonlySet<string> = new Set([
+  'minimax-m4',
   'minimax-m3',
   'minimax-m2.7',
   'minimax-m2.5',
@@ -493,9 +506,14 @@ export const OPENCODE_GO_ANTHROPIC_PRESET: ProviderPreset = {
   icon: 'bi-stars',
   models: [
     {
+      id: 'minimax-m4',
+      name: 'MiniMax M4',
+      description: 'Latest flagship, strong agentic coding',
+    },
+    {
       id: 'minimax-m3',
       name: 'MiniMax M3',
-      description: 'Latest, strong reasoning',
+      description: 'Strong reasoning',
     },
     {
       id: 'minimax-m2.7',
