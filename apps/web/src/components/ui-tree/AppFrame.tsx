@@ -61,7 +61,7 @@ export function AppFrame(props: AppFrameProps) {
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"
         srcdoc={buildAppDocument(props.spec, nonce, dark())}
-        class="w-full border-0"
+        class="block w-full border-0"
         style={{ height: `${appFrameHeight(props.spec)}px` }}
       />
     </div>
