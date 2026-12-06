@@ -17,7 +17,14 @@ import {
   resolveWorkspaceFileRefs,
   tryResolveWorkspaceRelativeRefs,
 } from '../mcp/workspace-file-refs';
+import type { BuiltinTool } from '@aidyagent/runtime';
+import { parseToolApprovalResponse } from '@aidyagent/shared-types';
 import type { BuiltinToolRegistry } from '../tools';
+import {
+  ApprovalGrants,
+  buildApprovalSpec,
+  classifyToolCall,
+} from '../tools/approval-policy.js';
 import type { MediaShareResult } from '../tools/media/share';
 import type { AttachmentService } from '../attachments/service';
 import type {
@@ -279,6 +286,8 @@ export class SessionMessageService {
   // In-flight tool AbortControllers so a user "Stop" can cancel a running tool
   // (issue #375). Key: `${runId}:${toolCallId}`.
   private readonly inflightTools = new Map<string, AbortController>();
+  /** Approvals the person has given (or been asked for) for risky tool calls. */
+  private readonly approvalGrants = new ApprovalGrants();
 
   // In-flight run-level AbortControllers so a user "Stop agent" can abort the
   // whole turn — the provider stream and any running tools (issue #376).
@@ -1460,6 +1469,23 @@ export class SessionMessageService {
       }),
     });
 
+    // A genuine user message may answer an approval card. The model cannot
+    // write user messages, so this is the only way a grant gets approved.
+    if (
+      input.role === 'user' &&
+      input.attended === true &&
+      input.origin === undefined
+    ) {
+      const answer = parseToolApprovalResponse(input.content);
+      if (answer) {
+        this.approvalGrants.resolve(
+          input.sessionId,
+          answer.grantId,
+          answer.approved,
+        );
+      }
+    }
+
     // Link any pending uploads to the persisted user message so they show
     // up in the transcript and flow into the model request below.
     if (input.attachmentIds?.length && this.attachments) {
@@ -2287,13 +2313,23 @@ export class SessionMessageService {
             // outside this session's own (ephemeral) history (backstop; these
             // are already withheld from the model's tool definitions above).
             const currentAgent = this.agents?.getAgent(agentId);
-            const builtinTool = enabledBuiltinTools(
+            const realBuiltinTool = enabledBuiltinTools(
               currentAgent?.tools,
               this.isEphemeral(input.sessionId),
               (currentAgent?.skills?.length ?? 0) > 0,
             ).includes(tc.name)
               ? this.builtinTools?.get(tc.name)
               : undefined;
+            // Risky calls are held for approval before they can run. The held
+            // call is answered by a stand-in tool, so it takes the same suspend
+            // path as render_ui.
+            const builtinTool =
+              this.gateToolCall(
+                input.sessionId,
+                tc,
+                realBuiltinTool !== undefined || tc.name.includes('::'),
+                input.attended !== true,
+              ) ?? realBuiltinTool;
             if (builtinTool) {
               // Register an AbortController so the user can cancel this tool
               // (issue #375). Keyed by (runId, toolCallId); cleaned up when the
@@ -3094,6 +3130,54 @@ export class SessionMessageService {
   /**
    * Append a message to a session
    */
+  /**
+   * Returns a stand-in tool that asks the person for approval (interrupt
+   * card) when the call must not run yet. Returns undefined when the call may
+   * run: it needs no approval, an earlier approval covers it (used up here),
+   * or the run is unattended. Unattended runs (pulses, tasks, channels) keep
+   * their existing behaviour for now, since nobody is there to answer a card
+   * and refusing would break automations that already rely on these tools.
+   */
+  private gateToolCall(
+    sessionId: string,
+    tc: { name: string; arguments: Record<string, unknown> },
+    callable: boolean,
+    unattended: boolean,
+  ): BuiltinTool | undefined {
+    if (!callable || unattended) return undefined;
+    const policy = classifyToolCall(tc.name);
+    if (policy.mode === 'allow') return undefined;
+    if (
+      this.approvalGrants.consume(
+        sessionId,
+        tc.name,
+        tc.arguments,
+        policy.scope,
+      )
+    ) {
+      return undefined;
+    }
+    const standIn = (
+      execute: BuiltinTool['execute'],
+    ): BuiltinTool => ({
+      name: tc.name,
+      description: 'Approval gate',
+      parameters: { type: 'object', properties: {} },
+      execute,
+    });
+    const grant = this.approvalGrants.request(
+      sessionId,
+      tc.name,
+      tc.arguments,
+      policy.scope,
+    );
+    const ui = buildApprovalSpec(grant, tc.name, tc.arguments);
+    return standIn(async () => ({
+      ok: true as const,
+      content: JSON.stringify({ _type: 'INTERRUPT_UI', ui }),
+    }));
+  }
+
   private async appendMessage(
     input: AppendMessageInput,
   ): Promise<SessionMessageRecord | SessionMessage> {
