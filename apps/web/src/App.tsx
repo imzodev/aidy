@@ -452,6 +452,12 @@ function AppContent(props: AppContentProps) {
       // Clear streaming state so input becomes enabled for user to type their own answer
       setIsStreaming(false);
       setStreamingContent('');
+      setStreamingToolCalls([]);
+      setRunActivity(undefined);
+      setPendingUserMessage(undefined);
+      // The run stops here without a stream.end, so reload the messages or the
+      // text the agent wrote before the card stays hidden until a later run ends.
+      void messagesState.refresh();
     };
 
     const unsubStart = wsClient.on('session.stream.start', handleStreamStart);
