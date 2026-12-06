@@ -79,6 +79,7 @@ describe('createDatabaseClient (sqlite)', () => {
     const names: string[] = rows.map((r) => r.name);
 
     const expectedTables = [
+      'tool_audit_log',
       'access_tokens',
       'devices',
       'job_runs',

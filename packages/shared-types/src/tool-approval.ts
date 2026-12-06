@@ -31,6 +31,7 @@ export type ToolApprovalClass =
 export type ToolApprovalGrant = {
   id: string;
   sessionId: string;
+  agentId: string;
   toolName: string;
   scope: ToolApprovalScope;
   /** Stable key of the arguments; only used by `call` scope. */
