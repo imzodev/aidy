@@ -1,6 +1,7 @@
 import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import QRCode from 'qrcode';
@@ -71,6 +72,32 @@ export class WhatsAppChannel extends EventEmitter implements IQrChannel {
     return super.removeListener('qr', cb);
   }
 
+  /**
+   * Baileys' own fetchLatestBaileysVersion reads a version pinned in its
+   * repo, which lags behind WhatsApp's cutoff; once WhatsApp retires it every
+   * handshake fails with 405 "Connection Failure". Ask web.whatsapp.com for
+   * the live version first and only fall back to Baileys' pinned one.
+   */
+  private async resolveWaVersion(): Promise<
+    Awaited<ReturnType<typeof fetchLatestBaileysVersion>>['version']
+  > {
+    try {
+      const live = await fetchLatestWaWebVersion();
+      if (!live.error) return live.version;
+      this.deps.logger.warn(
+        { channelId: this.id, err: live.error },
+        'whatsapp: could not read the live WA Web version, using Baileys default',
+      );
+    } catch (err) {
+      this.deps.logger.warn(
+        { channelId: this.id, err },
+        'whatsapp: WA Web version lookup threw, using Baileys default',
+      );
+    }
+    const { version } = await fetchLatestBaileysVersion();
+    return version;
+  }
+
   async connect(): Promise<void> {
     if (this.socket) {
       this.deps.logger.warn(
@@ -84,7 +111,7 @@ export class WhatsAppChannel extends EventEmitter implements IQrChannel {
       this.deps.authBaseDir,
       this.id,
     );
-    const { version } = await fetchLatestBaileysVersion();
+    const version = await this.resolveWaVersion();
 
     const socketConfig: Parameters<typeof makeWASocket>[0] = {
       version,

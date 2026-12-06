@@ -22,6 +22,9 @@ vi.mock('@whiskeysockets/baileys', () => {
   return {
     default: vi.fn(() => mockSocket),
     DisconnectReason: {},
+    fetchLatestWaWebVersion: vi
+      .fn()
+      .mockResolvedValue({ version: [2, 3000, 1056616254], isLatest: true }),
     fetchLatestBaileysVersion: vi
       .fn()
       .mockResolvedValue({ version: [2, 3000, 1035194821] }),
