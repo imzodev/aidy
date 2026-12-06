@@ -331,6 +331,8 @@ export const appAgentConfigSchema = z.object({
    * in @aidyagent/shared-types). Absent = the model's own default.
    */
   reasoningEffort: z.enum(['off', 'low', 'medium', 'high', 'max']).optional(),
+  /** Backup models ("providerId/modelId"), tried in order if `model` fails. */
+  fallbackModels: z.array(z.string().min(1)).max(3).optional(),
   tools: z.array(z.string()).optional(),
   mcpServers: z.array(appAgentMcpServerRefSchema).optional(),
   tags: z.array(z.string()).optional(),

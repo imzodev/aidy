@@ -44,3 +44,27 @@ export function computeRetryDelayMs(
   // Full jitter on the upper half, so parallel runs don't retry in lockstep.
   return Math.round(backoff / 2 + (backoff / 2) * random());
 }
+
+/** A backup model to try when an agent's own model keeps failing. */
+export type ProviderFallbackTarget = {
+  providerId: string;
+  modelId: string;
+};
+
+/**
+ * Parses "providerId/modelId". Only the first slash separates the two, since
+ * some model ids contain slashes (e.g. "openrouter/anthropic/claude-x").
+ */
+export function parseFallbackModel(
+  value: string,
+): ProviderFallbackTarget | undefined {
+  const slash = value.indexOf('/');
+  if (slash <= 0 || slash === value.length - 1) return undefined;
+  return {
+    providerId: value.slice(0, slash),
+    modelId: value.slice(slash + 1),
+  };
+}
+
+/** Most backup models an agent may list. */
+export const MAX_FALLBACK_MODELS = 3;

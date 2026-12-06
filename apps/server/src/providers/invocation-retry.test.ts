@@ -201,3 +201,68 @@ describe('computeRetryDelayMs', () => {
     expect(computeRetryDelayMs(1, 30_000, policy)).toBeUndefined();
   });
 });
+
+describe('model fallback', () => {
+  function chain(primary: Parameters<typeof scripted>[0]) {
+    const registry = createProviderRegistry();
+    const selection = createProviderSelection(registry);
+    const a = scripted(primary);
+    const b = scripted(['ok']);
+    const named = (p: ModelProvider, id: string): ModelProvider => ({
+      ...p,
+      descriptor: { ...p.descriptor, id },
+    });
+    registry.register(named(a.provider, 'p'));
+    registry.register(named(b.provider, 'backup'));
+    registry.setDefault({ providerId: 'p', modelId: 'm' });
+    const invocation = createModelInvocation(registry, selection, {
+      retry: { maxAttempts: 1 },
+      wait: async () => true,
+    });
+    return { invocation, primary: a.calls, backup: b.calls };
+  }
+  const fallbacks = [{ providerId: 'backup', modelId: 'm' }];
+
+  it('uses the backup when the primary is overloaded', async () => {
+    const { invocation, primary, backup } = chain([
+      'provider.model_overloaded',
+    ]);
+    const result = await invocation.invoke(request, { fallbacks });
+    expect(result.ok).toBe(true);
+    expect(primary()).toBe(1);
+    expect(backup()).toBe(1);
+  });
+
+  it('does not use the backup for a request that is simply wrong', async () => {
+    const { invocation, backup } = chain(['provider.invalid_request']);
+    const result = await invocation.invoke(request, { fallbacks });
+    expect(result.ok).toBe(false);
+    expect(backup()).toBe(0);
+  });
+
+  it('falls back from a stream that failed before output', async () => {
+    const { invocation, backup } = chain(['provider.unavailable']);
+    const events = await collect(
+      invocation.invokeStream(request, { fallbacks }),
+    );
+    expect(events.every((e) => e.ok)).toBe(true);
+    expect(backup()).toBe(1);
+  });
+
+  it('does not switch models once output has started', async () => {
+    const { invocation, backup } = chain(['ok-then-error']);
+    const events = await collect(
+      invocation.invokeStream(request, { fallbacks }),
+    );
+    expect(events.map((e) => e.ok)).toEqual([true, false]);
+    expect(backup()).toBe(0);
+  });
+
+  it('returns the last error when every backup fails too', async () => {
+    const { invocation } = chain(['provider.unavailable']);
+    const result = await invocation.invoke(request, {
+      fallbacks: [{ providerId: 'p', modelId: 'm' }],
+    });
+    expect(result.ok).toBe(false);
+  });
+});

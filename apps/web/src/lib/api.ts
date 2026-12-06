@@ -413,6 +413,29 @@ export async function updateAgentReasoningEffort(
   return response.json();
 }
 
+/** Set an agent's backup models; an empty list clears them. */
+export async function updateAgentFallbackModels(
+  agentId: string,
+  fallbackModels: string[],
+): Promise<Agent> {
+  const response = await apiFetch(
+    `${API_BASE}/api/agents/${agentId}/fallback-models`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fallbackModels }),
+    },
+  );
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(
+      (err as { error?: string }).error ??
+        `Failed to update backup models: ${response.statusText}`,
+    );
+  }
+  return response.json();
+}
+
 /**
  * Replace an agent's visual identity (emoji, accent color, character,
  * avatar). The server replaces the whole object, so pass the merged value.

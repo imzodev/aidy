@@ -18,7 +18,10 @@ import {
   tryResolveWorkspaceRelativeRefs,
 } from '../mcp/workspace-file-refs';
 import type { BuiltinTool } from '@aidyagent/runtime';
-import { parseToolApprovalResponse } from '@aidyagent/shared-types';
+import {
+  parseFallbackModel,
+  parseToolApprovalResponse,
+} from '@aidyagent/shared-types';
 import type { BuiltinToolRegistry } from '../tools';
 import {
   ApprovalGrants,
@@ -1222,9 +1225,13 @@ export class SessionMessageService {
     };
 
     // Build invocation options: client overrides take priority, then agent-resolved values
+    const fallbacks = (agent?.fallbackModels ?? []).flatMap(
+      (m) => parseFallbackModel(m) ?? [],
+    );
     const invokeOptions = {
       providerId: input.providerId ?? providerId,
       modelId: input.modelId ?? modelId,
+      ...(fallbacks.length > 0 && { fallbacks }),
     };
 
     const result = await this.providers.invocation.invoke(
@@ -1894,9 +1901,13 @@ export class SessionMessageService {
 
     // 6. Invoke provider with streaming (agentic tool-call loop)
     // Build invocation options: client overrides take priority, then agent-resolved values
+    const fallbacks = (agent?.fallbackModels ?? []).flatMap(
+      (m) => parseFallbackModel(m) ?? [],
+    );
     const invokeOptions = {
       providerId: input.providerId ?? providerId,
       modelId: input.modelId ?? modelId,
+      ...(fallbacks.length > 0 && { fallbacks }),
     };
     // Same for every round of the loop.
     const reasoningEffort = this.resolveReasoningEffort(
@@ -3157,9 +3168,7 @@ export class SessionMessageService {
     ) {
       return undefined;
     }
-    const standIn = (
-      execute: BuiltinTool['execute'],
-    ): BuiltinTool => ({
+    const standIn = (execute: BuiltinTool['execute']): BuiltinTool => ({
       name: tc.name,
       description: 'Approval gate',
       parameters: { type: 'object', properties: {} },
