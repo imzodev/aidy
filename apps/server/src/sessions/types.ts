@@ -22,6 +22,12 @@ export type SubmitMessageInput = {
    * what the model supports, and dropped for models with no known control.
    */
   reasoningEffort?: import('@aidyagent/shared-types').ReasoningEffort;
+  /**
+   * True only when a person is watching this run in the chat and can answer an
+   * approval card. Pulses, tasks, channels and the REST API leave it unset, so
+   * a call that needs approval is refused instead of waiting for no one.
+   */
+  attended?: boolean;
   /** Set when the message wasn't written by the person in the chat. */
   origin?: MessageOrigin;
 };
