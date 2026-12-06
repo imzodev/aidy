@@ -5,8 +5,11 @@ import {
   AGENT_CHARACTER_SHAPES,
   AGENT_IDENTITY_HEX_COLOR_PATTERN,
   MAX_FALLBACK_MODELS,
+  AGENT_ATTENDED_APPROVAL_VALUES,
+  AGENT_UNATTENDED_APPROVAL_VALUES,
   REASONING_EFFORT_VALUES,
   type AgentIdentity,
+  type AgentToolApproval,
   type McpServerRef,
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
@@ -169,6 +172,13 @@ export const AgentSchema = z.object({
     .array(z.string().min(1))
     .max(MAX_FALLBACK_MODELS)
     .optional(),
+  // How risky tools (shell, deletes, sends, browser actions) are handled.
+  toolApproval: z
+    .object({
+      attended: z.enum(AGENT_ATTENDED_APPROVAL_VALUES).optional(),
+      unattended: z.enum(AGENT_UNATTENDED_APPROVAL_VALUES).optional(),
+    })
+    .optional(),
   description: z.string().optional(),
 
   // MCP server references - tools from external MCP server processes
@@ -220,6 +230,7 @@ export type AgentSummary = {
   model: string | undefined; // Format: "providerId/modelId"; undefined = inherit config default
   reasoningEffort?: ReasoningEffort | undefined;
   fallbackModels?: string[] | undefined;
+  toolApproval?: AgentToolApproval | undefined;
   workspace?: WorkspaceConfig | undefined;
   identity?: AgentIdentity | undefined;
 };
@@ -291,6 +302,7 @@ export function toAgentSummary(agent: Agent): AgentSummary {
     model: agent.model,
     reasoningEffort: agent.reasoningEffort,
     fallbackModels: agent.fallbackModels,
+    toolApproval: agent.toolApproval,
     workspace: agent.workspace,
     identity: agent.identity,
   };

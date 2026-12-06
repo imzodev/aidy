@@ -2,6 +2,11 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { AgentRegistry } from '../agents/registry';
 import type { AuthMiddleware } from '../websocket/middleware/auth';
 import type { CreateAgentInput } from '../types';
+import {
+  AGENT_ATTENDED_APPROVAL_VALUES,
+  AGENT_UNATTENDED_APPROVAL_VALUES,
+  type AgentToolApproval,
+} from '@aidyagent/shared-types';
 import type {
   AgentIdentity,
   McpServerRef,
@@ -361,6 +366,68 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
     }
     const models = [...new Set(value as string[])];
     const result = agentRegistry.updateAgentFallbackModels(agentId, models);
+    if (!result) {
+      reply.code(404);
+      return { error: 'Agent not found', agentId };
+    }
+    return result;
+  });
+
+  /**
+   * PATCH /agents/:agentId/tool-approval
+   * How the agent's risky tools (shell, deletes, sends, browser actions) are
+   * approved. Body: { attended?: 'ask' | 'allow', unattended?: 'allow' | 'deny' }
+   * (each optional; omitted = default), or { toolApproval: null } to reset.
+   */
+  app.patch('/agents/:agentId/tool-approval', async (request, reply) => {
+    const { agentId } = request.params as { agentId: string };
+    const body = (request.body ?? {}) as {
+      attended?: unknown;
+      unattended?: unknown;
+      toolApproval?: unknown;
+    };
+
+    let setting: AgentToolApproval | undefined;
+    if (body.toolApproval === null) {
+      setting = undefined;
+    } else {
+      const { attended, unattended } = body;
+      if (
+        attended !== undefined &&
+        !(AGENT_ATTENDED_APPROVAL_VALUES as readonly unknown[]).includes(
+          attended,
+        )
+      ) {
+        reply.code(400);
+        return {
+          error: `Invalid request: attended must be one of ${AGENT_ATTENDED_APPROVAL_VALUES.join(', ')}`,
+        };
+      }
+      if (
+        unattended !== undefined &&
+        !(AGENT_UNATTENDED_APPROVAL_VALUES as readonly unknown[]).includes(
+          unattended,
+        )
+      ) {
+        reply.code(400);
+        return {
+          error: `Invalid request: unattended must be one of ${AGENT_UNATTENDED_APPROVAL_VALUES.join(', ')}`,
+        };
+      }
+      setting = {
+        ...(attended !== undefined && {
+          attended: attended as AgentToolApproval['attended'],
+        }),
+        ...(unattended !== undefined && {
+          unattended: unattended as AgentToolApproval['unattended'],
+        }),
+      };
+    }
+
+    const result = agentRegistry.updateAgentToolApproval(
+      agentId,
+      setting && Object.keys(setting).length > 0 ? setting : undefined,
+    );
     if (!result) {
       reply.code(404);
       return { error: 'Agent not found', agentId };

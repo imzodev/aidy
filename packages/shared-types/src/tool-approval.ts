@@ -16,6 +16,31 @@ export const TOOL_APPROVAL_TTL_MS = 15 * 60 * 1000;
 /** How long approving page interaction in the browser covers the session. */
 export const BROWSER_APPROVAL_WINDOW_MS = 10 * 60 * 1000;
 
+/** What happens to a risky call when a person is in the chat. */
+export const AGENT_ATTENDED_APPROVAL_VALUES = ['ask', 'allow'] as const;
+/** What happens to a risky call when nobody can answer (pulses, tasks…). */
+export const AGENT_UNATTENDED_APPROVAL_VALUES = ['allow', 'deny'] as const;
+
+/**
+ * Per-agent setting for risky tools. Absent fields use the defaults: ask in a
+ * chat someone is watching, allow in unattended runs (so existing automations
+ * keep working until an agent is switched to `deny`).
+ */
+export type AgentToolApproval = {
+  attended?: (typeof AGENT_ATTENDED_APPROVAL_VALUES)[number] | undefined;
+  unattended?: (typeof AGENT_UNATTENDED_APPROVAL_VALUES)[number] | undefined;
+};
+
+/** What to do with a risky call for this agent in this kind of run. */
+export function resolveToolApproval(
+  setting: AgentToolApproval | undefined,
+  attended: boolean,
+): 'ask' | 'allow' | 'deny' {
+  return attended
+    ? (setting?.attended ?? 'ask')
+    : (setting?.unattended ?? 'allow');
+}
+
 /**
  * What approving covers:
  * - `call`: this exact call (tool + arguments), once.

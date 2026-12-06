@@ -437,6 +437,35 @@ export async function updateAgentFallbackModels(
 }
 
 /**
+ * Set how an agent's risky tools (shell, deletes, sends, browser actions) are
+ * approved: in a chat someone is watching, and in unattended runs. Pass null
+ * to go back to the defaults.
+ */
+export async function updateAgentToolApproval(
+  agentId: string,
+  toolApproval: import('@aidyagent/shared-types').AgentToolApproval | null,
+): Promise<Agent> {
+  const response = await apiFetch(
+    `${API_BASE}/api/agents/${agentId}/tool-approval`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        toolApproval === null ? { toolApproval } : toolApproval,
+      ),
+    },
+  );
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(
+      (err as { error?: string }).error ??
+        `Failed to update tool approval: ${response.statusText}`,
+    );
+  }
+  return response.json();
+}
+
+/**
  * Replace an agent's visual identity (emoji, accent color, character,
  * avatar). The server replaces the whole object, so pass the merged value.
  */

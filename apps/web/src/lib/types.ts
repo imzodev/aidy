@@ -139,6 +139,8 @@ export type Agent = {
   reasoningEffort?: import('@aidyagent/shared-types').ReasoningEffort;
   /** Backup models ("providerId/modelId") tried if `model` keeps failing. */
   fallbackModels?: string[];
+  /** How risky tools are approved; absent = ask in chat, allow unattended. */
+  toolApproval?: import('@aidyagent/shared-types').AgentToolApproval;
   tags?: string[];
   tools?: string[];
   skills?: string[];

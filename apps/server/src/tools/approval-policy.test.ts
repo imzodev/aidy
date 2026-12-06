@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatUiResponse,
   parseToolApprovalResponse,
+  resolveToolApproval,
   parseUiSpec,
 } from '@aidyagent/shared-types';
 import {
@@ -105,5 +106,18 @@ describe('approval card round trip', () => {
     expect(stableArgsKey({ a: 1, b: { d: 1, c: 2 } })).toBe(
       stableArgsKey({ b: { c: 2, d: 1 }, a: 1 }),
     );
+  });
+});
+
+describe('resolveToolApproval', () => {
+  it('asks in a watched chat and allows unattended by default', () => {
+    expect(resolveToolApproval(undefined, true)).toBe('ask');
+    expect(resolveToolApproval(undefined, false)).toBe('allow');
+    expect(resolveToolApproval({}, true)).toBe('ask');
+  });
+  it('follows the agent setting for each kind of run', () => {
+    expect(resolveToolApproval({ attended: 'allow' }, true)).toBe('allow');
+    expect(resolveToolApproval({ unattended: 'deny' }, false)).toBe('deny');
+    expect(resolveToolApproval({ unattended: 'deny' }, true)).toBe('ask');
   });
 });

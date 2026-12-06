@@ -333,6 +333,16 @@ export const appAgentConfigSchema = z.object({
   reasoningEffort: z.enum(['off', 'low', 'medium', 'high', 'max']).optional(),
   /** Backup models ("providerId/modelId"), tried in order if `model` fails. */
   fallbackModels: z.array(z.string().min(1)).max(3).optional(),
+  /**
+   * Risky-tool approval (mirrors AgentToolApproval in
+   * @aidyagent/shared-types). Absent = ask in chat, allow when unattended.
+   */
+  toolApproval: z
+    .object({
+      attended: z.enum(['ask', 'allow']).optional(),
+      unattended: z.enum(['allow', 'deny']).optional(),
+    })
+    .optional(),
   tools: z.array(z.string()).optional(),
   mcpServers: z.array(appAgentMcpServerRefSchema).optional(),
   tags: z.array(z.string()).optional(),

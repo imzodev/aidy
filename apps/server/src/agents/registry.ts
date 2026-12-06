@@ -10,7 +10,11 @@ import {
   toAgentSummary,
 } from './schema';
 import type { CreateAgentInput } from '../types';
-import type { AgentIdentity, ReasoningEffort } from '@aidyagent/shared-types';
+import type {
+  AgentIdentity,
+  AgentToolApproval,
+  ReasoningEffort,
+} from '@aidyagent/shared-types';
 
 /**
  * Agent registry options
@@ -374,6 +378,32 @@ export class AgentRegistry {
         if (fallbackModels.length > 0) {
           agents[idx]!['fallbackModels'] = fallbackModels;
         } else delete agents[idx]!['fallbackModels'];
+      }
+    });
+    return toAgentSummary(updated);
+  }
+
+  /**
+   * Set or clear (undefined = defaults) how an agent's risky tools are
+   * approved, in memory and in aidy.json. Returns the updated summary, or
+   * undefined if the agent was not found.
+   */
+  updateAgentToolApproval(
+    agentId: string,
+    toolApproval: AgentToolApproval | undefined,
+  ): AgentSummary | undefined {
+    this.ensureLoaded();
+    const agent = this.agents.get(agentId);
+    if (!agent) return undefined;
+
+    const { toolApproval: _previous, ...rest } = agent;
+    const updated: Agent = toolApproval ? { ...rest, toolApproval } : rest;
+    this.agents.set(agentId, updated);
+    this.persistConfig((agents) => {
+      const idx = agents.findIndex((a) => a['id'] === agentId);
+      if (idx !== -1) {
+        if (toolApproval) agents[idx]!['toolApproval'] = toolApproval;
+        else delete agents[idx]!['toolApproval'];
       }
     });
     return toAgentSummary(updated);
