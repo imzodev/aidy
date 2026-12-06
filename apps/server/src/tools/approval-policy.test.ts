@@ -40,7 +40,7 @@ describe('classifyToolCall', () => {
 describe('ApprovalGrants', () => {
   it('approves a call once, for the same arguments only', () => {
     const g = new ApprovalGrants();
-    const grant = g.request('s1', 'exec_run', { b: 1, a: 2 }, 'call');
+    const grant = g.request('s1', 'a1', 'exec_run', { b: 1, a: 2 }, 'call');
     expect(g.consume('s1', 'exec_run', { a: 2, b: 1 }, 'call')).toBe(false);
     g.resolve('s1', grant.id, true);
     expect(g.consume('s1', 'exec_run', { a: 3, b: 1 }, 'call')).toBe(false);
@@ -49,7 +49,7 @@ describe('ApprovalGrants', () => {
   });
   it('ignores approvals from another session and denials', () => {
     const g = new ApprovalGrants();
-    const grant = g.request('s1', 'exec_run', {}, 'call');
+    const grant = g.request('s1', 'a1', 'exec_run', {}, 'call');
     g.resolve('s2', grant.id, true);
     expect(g.consume('s1', 'exec_run', {}, 'call')).toBe(false);
     g.resolve('s1', grant.id, false);
@@ -59,7 +59,7 @@ describe('ApprovalGrants', () => {
   it('opens a browser window that expires', () => {
     let t = 1000;
     const g = new ApprovalGrants(() => t);
-    const grant = g.request('s1', 'p::browser_click', {}, 'browser');
+    const grant = g.request('s1', 'a1', 'p::browser_click', {}, 'browser');
     expect(g.consume('s1', 'p::browser_click', {}, 'browser')).toBe(false);
     g.resolve('s1', grant.id, true);
     expect(g.consume('s1', 'p::browser_type', { x: 1 }, 'browser')).toBe(true);
@@ -70,7 +70,7 @@ describe('ApprovalGrants', () => {
   it('expires unanswered requests', () => {
     let t = 0;
     const g = new ApprovalGrants(() => t);
-    const grant = g.request('s1', 'exec_run', {}, 'call');
+    const grant = g.request('s1', 'a1', 'exec_run', {}, 'call');
     t += 16 * 60 * 1000;
     g.resolve('s1', grant.id, true);
     expect(g.consume('s1', 'exec_run', {}, 'call')).toBe(false);
@@ -81,7 +81,7 @@ describe('approval card round trip', () => {
   it('builds a valid spec whose answer parses back to the grant', () => {
     const g = new ApprovalGrants();
     const args = { command: 'ls "quoted"' };
-    const grant = g.request('s1', 'exec_run', args, 'call');
+    const grant = g.request('s1', 'a1', 'exec_run', args, 'call');
     const spec = buildApprovalSpec(grant, 'exec_run', args);
     const parsed = parseUiSpec(spec);
     expect(parsed.ok).toBe(true);

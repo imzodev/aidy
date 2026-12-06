@@ -13,6 +13,7 @@ import * as sessionSchema from './schema/sessions';
 import * as providerCredentialsSchema from './schema/provider-credentials';
 import * as oauthFlowStateSchema from './schema/oauth-flow-state';
 import * as mcpOAuthCredentialsSchema from './schema/mcp-oauth-credentials';
+import * as toolAuditSchema from './schema/tool-audit';
 
 export type DatabaseSchema = typeof sessionSchema &
   typeof jobSchema &
@@ -21,7 +22,8 @@ export type DatabaseSchema = typeof sessionSchema &
   typeof addonSchema &
   typeof providerCredentialsSchema &
   typeof oauthFlowStateSchema &
-  typeof mcpOAuthCredentialsSchema;
+  typeof mcpOAuthCredentialsSchema &
+  typeof toolAuditSchema;
 export type DatabaseClient = ReturnType<typeof JSON.parse>;
 
 export type DatabaseClientConfig =
@@ -49,6 +51,7 @@ const schema: DatabaseSchema = {
   ...providerCredentialsSchema,
   ...oauthFlowStateSchema,
   ...mcpOAuthCredentialsSchema,
+  ...toolAuditSchema,
 };
 
 function initializeSqliteSchema(sqlite: InstanceType<typeof Database>) {
@@ -351,6 +354,18 @@ function initializeSqliteSchema(sqlite: InstanceType<typeof Database>) {
 
     CREATE INDEX IF NOT EXISTS workflow_runs_task_id_idx ON workflow_runs(task_id, started_at);
     CREATE INDEX IF NOT EXISTS workflow_runs_status_idx ON workflow_runs(status);
+
+    CREATE TABLE IF NOT EXISTS tool_audit_log (
+      id TEXT PRIMARY KEY NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      session_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      tool_name TEXT NOT NULL,
+      event TEXT NOT NULL,
+      args TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS tool_audit_log_created_at_idx ON tool_audit_log(created_at);
+    CREATE INDEX IF NOT EXISTS tool_audit_log_session_idx ON tool_audit_log(session_id, created_at);
 
     CREATE TABLE IF NOT EXISTS session_channels (
       session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -958,6 +973,10 @@ export async function createDatabaseClient(
     resolve(drizzleDir, '0021_session_channels.sql'),
     'utf-8',
   );
+  const toolAuditLogMigrationSql = readFileSync(
+    resolve(drizzleDir, '0022_tool_audit_log.sql'),
+    'utf-8',
+  );
   const mcpOAuthCredentialsMigrationSql = readFileSync(
     resolve(drizzleDir, '0017_mcp_oauth_credentials.sql'),
     'utf-8',
@@ -975,6 +994,7 @@ export async function createDatabaseClient(
     await client.query(subtaskPositionsMigrationSql);
     await client.query(workflowTriggersMigrationSql);
     await client.query(sessionChannelsMigrationSql);
+    await client.query(toolAuditLogMigrationSql);
     await client.query(mcpOAuthCredentialsMigrationSql);
   } finally {
     client.release();

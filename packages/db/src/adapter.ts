@@ -19,6 +19,7 @@ import { createTaskExecutionHistoryRepository } from './repositories/task-execut
 import { createWorkflowRunsRepository } from './repositories/workflow-runs';
 import { createWorkflowTriggersRepository } from './repositories/workflow-triggers';
 import { createSessionChannelsRepository } from './repositories/session-channels';
+import { createToolAuditRepository } from './repositories/tool-audit';
 import { createAddonsRepository } from './repositories/addons';
 import { createMemoriesRepository } from './repositories/memories';
 import { createMemoryLearningStateRepository } from './repositories/memory-learning-state';
@@ -50,6 +51,7 @@ export async function createDatabaseAdapter(
     workflowRuns: createWorkflowRunsRepository(client),
     workflowTriggers: createWorkflowTriggersRepository(client),
     sessionChannels: createSessionChannelsRepository(client),
+    toolAudit: createToolAuditRepository(client),
     addons: createAddonsRepository(client),
     memories: createMemoriesRepository(client),
     memoryLearningState: createMemoryLearningStateRepository(client),
