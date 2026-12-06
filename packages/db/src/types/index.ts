@@ -26,6 +26,7 @@ import type { TaskExecutionHistoryRepository } from '../repositories/task-execut
 import type { WorkflowRunsRepository } from '../repositories/workflow-runs';
 import type { WorkflowTriggersRepository } from '../repositories/workflow-triggers';
 import type { SessionChannelsRepository } from '../repositories/session-channels';
+import type { ToolAuditRepository } from '../repositories/tool-audit';
 import type { RunSpansRepository } from '../repositories/run-spans';
 import { z } from 'zod';
 
@@ -256,6 +257,7 @@ export type TaskExecutionHistoryStore = TaskExecutionHistoryRepository;
 export type WorkflowRunsStore = WorkflowRunsRepository;
 export type WorkflowTriggersStore = WorkflowTriggersRepository;
 export type SessionChannelsStore = SessionChannelsRepository;
+export type ToolAuditStore = ToolAuditRepository;
 export type RunSpansStore = RunSpansRepository;
 export type AddonsStore = AddonsRepository;
 export type MemoriesStore = MemoriesRepository;
@@ -280,6 +282,7 @@ export type DatabaseRepositories = {
   workflowRuns: WorkflowRunsStore;
   workflowTriggers: WorkflowTriggersStore;
   sessionChannels: SessionChannelsStore;
+  toolAudit: ToolAuditStore;
   runSpans: RunSpansStore;
   addons: AddonsStore;
   memories: MemoriesStore;

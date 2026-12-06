@@ -23,6 +23,7 @@ export * from './repositories/task-execution-history';
 export * from './repositories/workflow-runs';
 export * from './repositories/workflow-triggers';
 export * from './repositories/session-channels';
+export * from './repositories/tool-audit';
 export * from './repositories/run-spans';
 export * from './repositories/deliverables';
 export * from './repositories/access-tokens';
