@@ -2191,3 +2191,16 @@ export async function deleteMemory(id: string): Promise<void> {
     );
   }
 }
+
+/** Spans of one run (model and tool calls) with totals. */
+export async function getRunTrace(
+  runId: string,
+): Promise<import('@aidyagent/shared-types').RunTrace> {
+  const response = await apiFetch(
+    `${API_BASE}/api/runs/${encodeURIComponent(runId)}/trace`,
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to load the run trace: ${response.statusText}`);
+  }
+  return response.json();
+}
