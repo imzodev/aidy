@@ -131,7 +131,10 @@ describe('ModelInvocationService', () => {
   beforeEach(() => {
     registry = createProviderRegistry();
     selection = createProviderSelection(registry);
-    invocation = createModelInvocation(registry, selection);
+    // Retrying is covered in invocation-retry.test.ts; here a failure is final.
+    invocation = createModelInvocation(registry, selection, {
+      retry: { maxAttempts: 1 },
+    });
   });
 
   describe('invoke', () => {

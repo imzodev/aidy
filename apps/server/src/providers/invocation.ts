@@ -6,6 +6,11 @@ import {
   type ProviderResult,
   err,
 } from '@aidyagent/runtime';
+import {
+  computeRetryDelayMs,
+  DEFAULT_PROVIDER_RETRY_POLICY,
+  type ProviderRetryPolicy,
+} from '@aidyagent/shared-types';
 import type { ProviderRegistryService } from './registry';
 import type { ProviderSelectionService } from './selection';
 import { repairProviderHistory } from './history-repair.js';
@@ -35,6 +40,25 @@ function repairRequestHistory(request: ModelRequest): ModelRequest {
 }
 
 /**
+ * Waits for `ms`, returning false if the signal aborts first (a user Stop
+ * must never be held up by a retry delay).
+ */
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
  * Invocation options
  */
 export type InvocationOptions = {
@@ -53,10 +77,35 @@ export type InvocationOptions = {
  * Handles both streaming and non-streaming paths.
  */
 export class ModelInvocationService {
+  private readonly retryPolicy: ProviderRetryPolicy;
+  private readonly wait: (ms: number, signal?: AbortSignal) => Promise<boolean>;
+
   constructor(
     private readonly registry: ProviderRegistryService,
     private readonly selection: ProviderSelectionService,
-  ) {}
+    options?: {
+      retry?: Partial<ProviderRetryPolicy>;
+      /** Replaces the real delay; tests use it to avoid waiting. */
+      wait?: (ms: number, signal?: AbortSignal) => Promise<boolean>;
+    },
+  ) {
+    this.retryPolicy = { ...DEFAULT_PROVIDER_RETRY_POLICY, ...options?.retry };
+    this.wait = options?.wait ?? waitForRetry;
+  }
+
+  /**
+   * Milliseconds to wait before trying again after `error`, or undefined if
+   * this failure should not be retried (not retryable, out of tries, the
+   * provider asked for too long a wait, or the caller aborted).
+   */
+  private retryDelay(
+    error: { retryable: boolean; retryAfterMs?: number },
+    attempt: number,
+    signal: AbortSignal | undefined,
+  ): number | undefined {
+    if (!error.retryable || signal?.aborted) return undefined;
+    return computeRetryDelayMs(attempt, error.retryAfterMs, this.retryPolicy);
+  }
 
   /**
    * Invoke a model (non-streaming)
@@ -106,23 +155,36 @@ export class ModelInvocationService {
       },
     };
 
-    try {
-      // Invoke through the provider adapter
-      const result = await provider.invoke(actualRequest);
-      return result;
-    } catch (error) {
-      // Normalize unexpected errors
-      return err(
-        createProviderError(
-          'provider.unknown',
-          error instanceof Error ? error.message : 'Unknown invocation error',
-          {
-            cause: error,
-            providerId: provider.descriptor.id,
-            modelId,
-          },
-        ),
-      );
+    for (let attempt = 1; ; attempt++) {
+      let result: ProviderResult<ModelResponse>;
+      try {
+        // Invoke through the provider adapter
+        result = await provider.invoke(actualRequest);
+      } catch (error) {
+        // Normalize unexpected errors
+        return err(
+          createProviderError(
+            'provider.unknown',
+            error instanceof Error ? error.message : 'Unknown invocation error',
+            {
+              cause: error,
+              providerId: provider.descriptor.id,
+              modelId,
+            },
+          ),
+        );
+      }
+      if (result.ok) return result;
+      const delay = this.retryDelay(result.error, attempt, request.signal);
+      if (delay === undefined) return result;
+      log.warn('Provider call failed; retrying', {
+        providerId: provider.descriptor.id,
+        modelId,
+        code: result.error.code,
+        attempt,
+        delayMs: delay,
+      });
+      if (!(await this.wait(delay, request.signal))) return result;
     }
   }
 
@@ -176,22 +238,51 @@ export class ModelInvocationService {
       },
     };
 
-    try {
-      // Stream through the provider adapter
-      yield* provider.invokeStream(actualRequest);
-    } catch (error) {
-      // Yield normalized error for unexpected failures
-      yield err(
-        createProviderError(
-          'provider.stream_error',
-          error instanceof Error ? error.message : 'Unknown stream error',
-          {
-            cause: error,
-            providerId: provider.descriptor.id,
-            modelId,
-          },
-        ),
-      );
+    // A failure before the first event (connection refused, 429, 503) is
+    // retried without the caller noticing. Once any event has been passed on
+    // the stream is committed: retrying would repeat output.
+    for (let attempt = 1; ; attempt++) {
+      let committed = false;
+      let failure: ProviderResult<ModelStreamEvent> | undefined;
+      try {
+        for await (const event of provider.invokeStream(actualRequest)) {
+          if (!event.ok) {
+            failure = event;
+            break;
+          }
+          committed = true;
+          yield event;
+        }
+      } catch (error) {
+        // Yield normalized error for unexpected failures
+        failure = err(
+          createProviderError(
+            'provider.stream_error',
+            error instanceof Error ? error.message : 'Unknown stream error',
+            {
+              cause: error,
+              providerId: provider.descriptor.id,
+              modelId,
+            },
+          ),
+        );
+      }
+      if (!failure || failure.ok) return;
+      const delay = committed
+        ? undefined
+        : this.retryDelay(failure.error, attempt, request.signal);
+      if (delay !== undefined) {
+        log.warn('Provider stream failed before output; retrying', {
+          providerId: provider.descriptor.id,
+          modelId,
+          code: failure.error.code,
+          attempt,
+          delayMs: delay,
+        });
+        if (await this.wait(delay, request.signal)) continue;
+      }
+      yield failure;
+      return;
     }
   }
 
@@ -216,6 +307,7 @@ export class ModelInvocationService {
 export function createModelInvocation(
   registry: ProviderRegistryService,
   selection: ProviderSelectionService,
+  options?: ConstructorParameters<typeof ModelInvocationService>[2],
 ): ModelInvocationService {
-  return new ModelInvocationService(registry, selection);
+  return new ModelInvocationService(registry, selection, options);
 }
