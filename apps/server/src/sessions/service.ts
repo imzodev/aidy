@@ -268,6 +268,9 @@ export class SessionMessageService {
   private readonly getPromptContext:
     | SessionMessageServiceOptions['getPromptContext']
     | undefined;
+  private readonly recordRunSpan:
+    | SessionMessageServiceOptions['recordRunSpan']
+    | undefined;
   private readonly listOwnerMemories:
     | SessionMessageServiceOptions['listOwnerMemories']
     | undefined;
@@ -313,6 +316,7 @@ export class SessionMessageService {
     this.attachments = options.attachments;
     this.getPromptContext = options.getPromptContext;
     this.listOwnerMemories = options.listOwnerMemories;
+    this.recordRunSpan = options.recordRunSpan;
     this.modelPricing = options.modelPricing;
     this.maxToolRounds = options.maxToolRounds ?? 25;
     this.maxToolOutputChars = options.maxToolOutputChars ?? 24_000;
@@ -2088,6 +2092,8 @@ export class SessionMessageService {
         let errorCode = '';
         let errorMessage = '';
         accumulatedContent = '';
+        const llmStartedAt = new Date();
+        const roundUsage = { prompt: 0, completion: 0 };
 
         const stream = this.providers.invocation.invokeStream(
           modelRequest,
@@ -2139,6 +2145,8 @@ export class SessionMessageService {
               break;
             }
             case 'stream.usage': {
+              roundUsage.prompt += value.usage.promptTokens;
+              roundUsage.completion += value.usage.completionTokens;
               finalUsage.promptTokens += value.usage.promptTokens;
               finalUsage.completionTokens += value.usage.completionTokens;
               finalUsage.totalTokens += value.usage.totalTokens;
@@ -2185,6 +2193,23 @@ export class SessionMessageService {
             }
           }
         }
+
+        this.recordRunSpan?.({
+          runId: run.id,
+          sessionId: input.sessionId,
+          agentId,
+          kind: 'llm',
+          name: finalModelId,
+          startedAt: llmStartedAt.toISOString(),
+          durationMs: Date.now() - llmStartedAt.getTime(),
+          status: hasError ? 'error' : 'ok',
+          ...(hasError && { error: errorCode }),
+          round: round + 1,
+          providerId: finalProviderId,
+          modelId: finalModelId,
+          promptTokens: roundUsage.prompt,
+          completionTokens: roundUsage.completion,
+        });
 
         if (hasError) {
           return this.handleFailure(
@@ -2755,6 +2780,7 @@ export class SessionMessageService {
                 persistedImages: [] as PersistedImage[],
               };
             }
+            const toolStartedAt = new Date();
             const execution = await executeToolCall(tc).catch((e: unknown) => ({
               interrupt: undefined,
               toolContent:
@@ -2766,6 +2792,17 @@ export class SessionMessageService {
               mediaShareFromTool: undefined,
               persistedImages: [] as PersistedImage[],
             }));
+            this.recordRunSpan?.({
+              runId: run.id,
+              sessionId: input.sessionId,
+              agentId,
+              kind: 'tool',
+              name: tc.name,
+              startedAt: toolStartedAt.toISOString(),
+              durationMs: Date.now() - toolStartedAt.getTime(),
+              status: execution.toolIsError ? 'error' : 'ok',
+              round: round + 1,
+            });
             if (execution.toolContent !== undefined && !execution.interrupt) {
               toolGuard.record(tc, round, {
                 ok: !execution.toolIsError,

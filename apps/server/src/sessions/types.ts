@@ -163,6 +163,10 @@ export type SessionMessageServiceOptions = {
    * the conversation is with the owner; failures leave the block out.
    */
   listOwnerMemories?: () => Promise<import('@aidyagent/shared-types').Memory[]>;
+  /** Receives a span per model call and tool call; must not throw or block. */
+  recordRunSpan?: (
+    span: import('@aidyagent/shared-types').RunSpanInput,
+  ) => void;
   /** Attachment storage for image/audio chat media (requires DB) */
   attachments?: import('../attachments/service').AttachmentService;
   /**
