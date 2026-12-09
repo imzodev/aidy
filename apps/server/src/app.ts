@@ -37,6 +37,7 @@ import { sessionRoutes } from './routes/sessions';
 import { attachmentRoutes } from './routes/attachments';
 import { createAttachmentService } from './attachments/service';
 import { usageRoutes } from './routes/usage';
+import { runTraceRoutes } from './routes/run-trace';
 import { configRoutes } from './routes/config';
 import { providerRoutes } from './routes/providers';
 import { agentRoutes } from './routes/agents';
@@ -491,6 +492,15 @@ export async function buildApp() {
     ...(ownerMemoriesRepo
       ? { listOwnerMemories: () => ownerMemoriesRepo.listOwner() }
       : {}),
+    ...(dbAdapter
+      ? {
+          recordRunSpan: (span) => {
+            void dbAdapter.repositories.runSpans.append(span).catch((err) => {
+              pinoLog.warn({ err }, 'Failed to write run span');
+            });
+          },
+        }
+      : {}),
     providers: providerServices,
     logger: pinoLog,
     agents: agentRegistry,
@@ -797,6 +807,13 @@ export async function buildApp() {
           attachmentService,
           sessionService: services.sessions,
           authMiddleware,
+        });
+      }
+
+      if (dbAdapter) {
+        await api.register(runTraceRoutes, {
+          authMiddleware,
+          store: dbAdapter.repositories.runSpans,
         });
       }
 

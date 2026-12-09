@@ -13,6 +13,7 @@ import * as sessionSchema from './schema/sessions';
 import * as providerCredentialsSchema from './schema/provider-credentials';
 import * as oauthFlowStateSchema from './schema/oauth-flow-state';
 import * as mcpOAuthCredentialsSchema from './schema/mcp-oauth-credentials';
+import * as runSpansSchema from './schema/run-spans';
 
 export type DatabaseSchema = typeof sessionSchema &
   typeof jobSchema &
@@ -21,7 +22,8 @@ export type DatabaseSchema = typeof sessionSchema &
   typeof addonSchema &
   typeof providerCredentialsSchema &
   typeof oauthFlowStateSchema &
-  typeof mcpOAuthCredentialsSchema;
+  typeof mcpOAuthCredentialsSchema &
+  typeof runSpansSchema;
 export type DatabaseClient = ReturnType<typeof JSON.parse>;
 
 export type DatabaseClientConfig =
@@ -49,6 +51,7 @@ const schema: DatabaseSchema = {
   ...providerCredentialsSchema,
   ...oauthFlowStateSchema,
   ...mcpOAuthCredentialsSchema,
+  ...runSpansSchema,
 };
 
 function initializeSqliteSchema(sqlite: InstanceType<typeof Database>) {
@@ -351,6 +354,26 @@ function initializeSqliteSchema(sqlite: InstanceType<typeof Database>) {
 
     CREATE INDEX IF NOT EXISTS workflow_runs_task_id_idx ON workflow_runs(task_id, started_at);
     CREATE INDEX IF NOT EXISTS workflow_runs_status_idx ON workflow_runs(status);
+
+    CREATE TABLE IF NOT EXISTS run_spans (
+      id TEXT PRIMARY KEY NOT NULL,
+      run_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      round INTEGER,
+      provider_id TEXT,
+      model_id TEXT,
+      prompt_tokens INTEGER,
+      completion_tokens INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS run_spans_run_idx ON run_spans(run_id, started_at);
+    CREATE INDEX IF NOT EXISTS run_spans_started_idx ON run_spans(started_at);
 
     CREATE TABLE IF NOT EXISTS session_channels (
       session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -958,6 +981,10 @@ export async function createDatabaseClient(
     resolve(drizzleDir, '0021_session_channels.sql'),
     'utf-8',
   );
+  const runSpansMigrationSql = readFileSync(
+    resolve(drizzleDir, '0023_run_spans.sql'),
+    'utf-8',
+  );
   const mcpOAuthCredentialsMigrationSql = readFileSync(
     resolve(drizzleDir, '0017_mcp_oauth_credentials.sql'),
     'utf-8',
@@ -975,6 +1002,7 @@ export async function createDatabaseClient(
     await client.query(subtaskPositionsMigrationSql);
     await client.query(workflowTriggersMigrationSql);
     await client.query(sessionChannelsMigrationSql);
+    await client.query(runSpansMigrationSql);
     await client.query(mcpOAuthCredentialsMigrationSql);
   } finally {
     client.release();
