@@ -10,6 +10,7 @@ import {
   Cpu,
 } from 'lucide-solid';
 import type { SessionRun, RunStatus } from '../lib/api';
+import { RunTrace } from './RunTrace';
 import { getSessionUsage } from '../lib/api';
 
 type RunListProps = {
@@ -83,6 +84,7 @@ function truncateId(id: string): string {
 
 export function RunList(props: RunListProps) {
   const [isCollapsed, setIsCollapsed] = createSignal(true);
+  const [traceOpen, setTraceOpen] = createSignal<string | null>(null);
 
   // Cumulative usage for this session. Re-fetches when the session changes
   // or a new run count comes in (a completed run updates the totals).
@@ -199,7 +201,7 @@ export function RunList(props: RunListProps) {
 
         {/* Runs list */}
         <Show when={!props.isLoading && props.runs.length > 0}>
-          <div class="max-h-48 overflow-y-auto">
+          <div class="max-h-80 overflow-y-auto">
             <For each={props.runs}>
               {(run) => (
                 <div
@@ -241,6 +243,21 @@ export function RunList(props: RunListProps) {
                     <span>•</span>
                     <span>{run.modelId}</span>
                   </div>
+
+                  <button
+                    type="button"
+                    class="mt-1 text-xs text-primary hover:underline"
+                    aria-expanded={traceOpen() === run.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTraceOpen(traceOpen() === run.id ? null : run.id);
+                    }}
+                  >
+                    {traceOpen() === run.id ? 'Hide trace' : 'Trace'}
+                  </button>
+                  <Show when={traceOpen() === run.id}>
+                    <RunTrace runId={run.id} />
+                  </Show>
 
                   {/* Error message */}
                   <Show when={run.status === 'failed' && run.errorMessage}>
