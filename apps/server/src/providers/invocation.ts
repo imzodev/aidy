@@ -9,6 +9,7 @@ import {
 import {
   computeRetryDelayMs,
   DEFAULT_PROVIDER_RETRY_POLICY,
+  type ProviderFallbackTarget,
   type ProviderRetryPolicy,
 } from '@aidyagent/shared-types';
 import type { ProviderRegistryService } from './registry';
@@ -59,6 +60,40 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 /**
+ * Whether another model could plausibly succeed where this one failed:
+ * overload, outages and timeouts (after retries), a revoked key, or a model
+ * that no longer exists. A bad request or a Stop would fail everywhere.
+ */
+function canFallBack(
+  error: { code: string; retryable: boolean },
+  signal: AbortSignal | undefined,
+): boolean {
+  if (signal?.aborted) return false;
+  return (
+    error.retryable ||
+    error.code.startsWith('provider.auth') ||
+    error.code === 'provider.model_not_found'
+  );
+}
+
+/** The request to send to a backup model; its own reasoning setting is dropped. */
+function fallbackCall(
+  request: ModelRequest,
+  options: InvocationOptions | undefined,
+  target: ProviderFallbackTarget,
+): [ModelRequest, InvocationOptions] {
+  const { reasoningEffort: _dropped, ...rest } = request;
+  return [
+    { ...rest, model: target.modelId },
+    {
+      ...(options?.metadata && { metadata: options.metadata }),
+      providerId: target.providerId,
+      modelId: target.modelId,
+    },
+  ];
+}
+
+/**
  * Invocation options
  */
 export type InvocationOptions = {
@@ -68,6 +103,11 @@ export type InvocationOptions = {
   modelId?: string;
   /** Request metadata */
   metadata?: Record<string, unknown>;
+  /**
+   * Backup models, tried in order when the first choice fails for a reason
+   * another model could fix (after its retries are used up).
+   */
+  fallbacks?: ProviderFallbackTarget[];
 };
 
 /**
@@ -108,9 +148,29 @@ export class ModelInvocationService {
   }
 
   /**
-   * Invoke a model (non-streaming)
+   * Invoke a model (non-streaming), falling back to the listed backup models
+   * if it fails in a way another model could get around.
    */
   async invoke(
+    request: ModelRequest,
+    options?: InvocationOptions,
+  ): Promise<ProviderResult<ModelResponse>> {
+    let result = await this.invokeTarget(request, options);
+    for (const target of options?.fallbacks ?? []) {
+      if (result.ok || !canFallBack(result.error, request.signal)) break;
+      log.warn('Falling back to another model', {
+        from: options?.modelId ?? request.model,
+        to: `${target.providerId}/${target.modelId}`,
+        code: result.error.code,
+      });
+      result = await this.invokeTarget(
+        ...fallbackCall(request, options, target),
+      );
+    }
+    return result;
+  }
+
+  private async invokeTarget(
     request: ModelRequest,
     options?: InvocationOptions,
   ): Promise<ProviderResult<ModelResponse>> {
@@ -189,10 +249,52 @@ export class ModelInvocationService {
   }
 
   /**
-   * Invoke a model (streaming)
-   * Returns an async iterable of stream events
+   * Invoke a model (streaming). Falls back to a backup model only if the
+   * stream failed before any output reached the caller.
    */
   async *invokeStream(
+    request: ModelRequest,
+    options?: InvocationOptions,
+  ): AsyncIterable<ProviderResult<ModelStreamEvent>> {
+    const fallbacks = options?.fallbacks ?? [];
+    let next = 0;
+    let call: [ModelRequest, InvocationOptions | undefined] = [
+      request,
+      options,
+    ];
+    for (;;) {
+      let committed = false;
+      let failure: ProviderResult<ModelStreamEvent> | undefined;
+      for await (const event of this.streamTarget(...call)) {
+        if (!event.ok) {
+          failure = event;
+          break;
+        }
+        committed = true;
+        yield event;
+      }
+      const target = fallbacks[next];
+      if (
+        !failure ||
+        failure.ok ||
+        committed ||
+        !target ||
+        !canFallBack(failure.error, request.signal)
+      ) {
+        if (failure) yield failure;
+        return;
+      }
+      log.warn('Falling back to another model', {
+        from: options?.modelId ?? request.model,
+        to: `${target.providerId}/${target.modelId}`,
+        code: failure.error.code,
+      });
+      call = fallbackCall(request, options, target);
+      next++;
+    }
+  }
+
+  private async *streamTarget(
     request: ModelRequest,
     options?: InvocationOptions,
   ): AsyncIterable<ProviderResult<ModelStreamEvent>> {

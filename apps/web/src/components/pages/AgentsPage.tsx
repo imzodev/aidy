@@ -35,6 +35,7 @@ import {
   updateAgentTools,
   updateAgentReasoningEffort,
   updateAgentModel,
+  updateAgentFallbackModels,
   updateAgentIdentity,
   uploadAgentAvatar,
   deleteAgentAvatar,
@@ -60,6 +61,7 @@ import { CreateAgentModal } from './CreateAgentModal';
 import { listModelOptions } from '../../lib/model-options';
 import {
   REASONING_EFFORT_LABELS,
+  MAX_FALLBACK_MODELS,
   REASONING_EFFORT_VALUES,
   resolveReasoningSupport,
   type AgentIdentity,
@@ -514,6 +516,23 @@ export function AgentsPage(props: AgentsPageProps) {
     }
   };
 
+  const [fallbackError, setFallbackError] = createSignal<string | null>(null);
+  const handleFallbackModels = async (next: string[]) => {
+    const agent = selectedAgent();
+    if (!agent) return;
+    setFallbackError(null);
+    try {
+      await updateAgentFallbackModels(agent.id, next);
+      const response = await listAgents();
+      setAgents(response.items);
+      queryClient.setQueryData(['agents'], response);
+    } catch (err) {
+      setFallbackError(
+        err instanceof Error ? err.message : "Couldn't save backup models",
+      );
+    }
+  };
+
   const handleToggleTool = async (toolName: string) => {
     const agent = selectedAgent();
     if (!agent) return;
@@ -845,6 +864,77 @@ export function AgentsPage(props: AgentsPageProps) {
                     </span>
                   </Show>
                 </div>
+
+                {/* Backup models, used when the main model keeps failing */}
+                <Show when={modelOptions().length > 1}>
+                  <div class="mt-2 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                    <span class="font-medium">If it fails, try:</span>
+                    <For each={selectedAgent()!.fallbackModels ?? []}>
+                      {(model) => (
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs">
+                          {modelOptions().find((o) => o.value === model)
+                            ?.label ?? model}
+                          <button
+                            type="button"
+                            class="hover:text-red-600"
+                            aria-label={`Remove backup model ${model}`}
+                            onClick={() =>
+                              void handleFallbackModels(
+                                (selectedAgent()!.fallbackModels ?? []).filter(
+                                  (m) => m !== model,
+                                ),
+                              )
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      )}
+                    </For>
+                    <Show
+                      when={
+                        (selectedAgent()!.fallbackModels ?? []).length <
+                        MAX_FALLBACK_MODELS
+                      }
+                    >
+                      <select
+                        aria-label="Add a backup model"
+                        class="max-w-full sm:max-w-xs px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs border-none focus:outline-none focus:ring-2 focus:ring-primary/40"
+                        value=""
+                        onChange={(e) => {
+                          const picked = e.currentTarget.value;
+                          e.currentTarget.value = '';
+                          if (picked) {
+                            void handleFallbackModels([
+                              ...(selectedAgent()!.fallbackModels ?? []),
+                              picked,
+                            ]);
+                          }
+                        }}
+                      >
+                        <option value="">Add a backup model…</option>
+                        <For
+                          each={modelOptions().filter(
+                            (o) =>
+                              o.value !== selectedAgent()!.model &&
+                              !(selectedAgent()!.fallbackModels ?? []).includes(
+                                o.value,
+                              ),
+                          )}
+                        >
+                          {(option) => (
+                            <option value={option.value}>{option.label}</option>
+                          )}
+                        </For>
+                      </select>
+                    </Show>
+                    <Show when={fallbackError()}>
+                      <span class="text-red-600 dark:text-red-400">
+                        {fallbackError()}
+                      </span>
+                    </Show>
+                  </div>
+                </Show>
 
                 {/* Default thinking effort, for models with a known control */}
                 <Show when={resolveReasoningSupport(selectedAgent()!.model)}>

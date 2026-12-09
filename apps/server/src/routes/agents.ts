@@ -12,6 +12,8 @@ import type { AgentPersonalityService } from '../agents/personality-service';
 import { PERSONALITY_FILES } from '../agents/personality-service';
 import {
   AGENT_PERSONALITY_PRESETS,
+  MAX_FALLBACK_MODELS,
+  parseFallbackModel,
   REASONING_EFFORT_VALUES,
   resolveAgentCharacter,
 } from '@aidyagent/shared-types';
@@ -329,6 +331,36 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
       agentId,
       value === null ? undefined : (value as ReasoningEffort),
     );
+    if (!result) {
+      reply.code(404);
+      return { error: 'Agent not found', agentId };
+    }
+    return result;
+  });
+
+  /**
+   * PATCH /agents/:agentId/fallback-models
+   * Set the agent's backup models (empty array clears them).
+   * Body: { fallbackModels: string[] }, each "providerId/modelId".
+   */
+  app.patch('/agents/:agentId/fallback-models', async (request, reply) => {
+    const { agentId } = request.params as { agentId: string };
+    const body = request.body as { fallbackModels?: unknown } | undefined;
+    const value = body?.fallbackModels;
+    if (
+      !Array.isArray(value) ||
+      value.length > MAX_FALLBACK_MODELS ||
+      !value.every(
+        (m) => typeof m === 'string' && parseFallbackModel(m) !== undefined,
+      )
+    ) {
+      reply.code(400);
+      return {
+        error: `Invalid request: fallbackModels must be up to ${MAX_FALLBACK_MODELS} "providerId/modelId" strings`,
+      };
+    }
+    const models = [...new Set(value as string[])];
+    const result = agentRegistry.updateAgentFallbackModels(agentId, models);
     if (!result) {
       reply.code(404);
       return { error: 'Agent not found', agentId };

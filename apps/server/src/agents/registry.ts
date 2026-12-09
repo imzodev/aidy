@@ -353,6 +353,33 @@ export class AgentRegistry {
   }
 
   /**
+   * Set or clear an agent's backup models, in memory and in aidy.json.
+   * Returns the updated summary, or undefined if the agent was not found.
+   */
+  updateAgentFallbackModels(
+    agentId: string,
+    fallbackModels: string[],
+  ): AgentSummary | undefined {
+    this.ensureLoaded();
+    const agent = this.agents.get(agentId);
+    if (!agent) return undefined;
+
+    const { fallbackModels: _previous, ...rest } = agent;
+    const updated: Agent =
+      fallbackModels.length > 0 ? { ...rest, fallbackModels } : rest;
+    this.agents.set(agentId, updated);
+    this.persistConfig((agents) => {
+      const idx = agents.findIndex((a) => a['id'] === agentId);
+      if (idx !== -1) {
+        if (fallbackModels.length > 0) {
+          agents[idx]!['fallbackModels'] = fallbackModels;
+        } else delete agents[idx]!['fallbackModels'];
+      }
+    });
+    return toAgentSummary(updated);
+  }
+
+  /**
    * Update the skills list for an agent.
    * Patches both the in-memory registry and the main aidy.json config file on disk.
    * Returns the updated AgentSummary or undefined if the agent was not found.

@@ -137,6 +137,8 @@ export type Agent = {
   model: string; // Format: "providerId/modelId" e.g., "openai/gpt-4o-mini"
   /** Default thinking effort; absent = the model's default. */
   reasoningEffort?: import('@aidyagent/shared-types').ReasoningEffort;
+  /** Backup models ("providerId/modelId") tried if `model` keeps failing. */
+  fallbackModels?: string[];
   tags?: string[];
   tools?: string[];
   skills?: string[];

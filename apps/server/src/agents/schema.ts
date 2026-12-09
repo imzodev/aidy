@@ -4,6 +4,7 @@ import {
   AGENT_CHARACTER_EYES,
   AGENT_CHARACTER_SHAPES,
   AGENT_IDENTITY_HEX_COLOR_PATTERN,
+  MAX_FALLBACK_MODELS,
   REASONING_EFFORT_VALUES,
   type AgentIdentity,
   type McpServerRef,
@@ -162,6 +163,12 @@ export const AgentSchema = z.object({
   // Default thinking effort for this agent's runs; absent = model default.
   // A chat can override it per conversation.
   reasoningEffort: z.enum(REASONING_EFFORT_VALUES).optional(),
+  // Backup models ("providerId/modelId"), tried in order when `model` keeps
+  // failing (overload, outage, revoked key).
+  fallbackModels: z
+    .array(z.string().min(1))
+    .max(MAX_FALLBACK_MODELS)
+    .optional(),
   description: z.string().optional(),
 
   // MCP server references - tools from external MCP server processes
@@ -212,6 +219,7 @@ export type AgentSummary = {
   mcpServers: McpServerRef[] | undefined;
   model: string | undefined; // Format: "providerId/modelId"; undefined = inherit config default
   reasoningEffort?: ReasoningEffort | undefined;
+  fallbackModels?: string[] | undefined;
   workspace?: WorkspaceConfig | undefined;
   identity?: AgentIdentity | undefined;
 };
@@ -282,6 +290,7 @@ export function toAgentSummary(agent: Agent): AgentSummary {
     mcpServers: agent.mcpServers,
     model: agent.model,
     reasoningEffort: agent.reasoningEffort,
+    fallbackModels: agent.fallbackModels,
     workspace: agent.workspace,
     identity: agent.identity,
   };
