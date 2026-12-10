@@ -48,6 +48,7 @@ import { schedulerRoutes } from './routes/scheduler';
 import { pulseRoutes } from './routes/pulses';
 import { workspaceRoutes } from './routes/workspace';
 import { logRoutes } from './routes/logs';
+import { toolAuditRoutes } from './routes/tool-audit';
 import { createMcpRoutesPlugin } from './routes/mcp';
 import { addonRoutes } from './routes/addons';
 import { addonProxyRoutes } from './addons/proxy-routes';
@@ -499,6 +500,11 @@ export async function buildApp() {
               pinoLog.warn({ err }, 'Failed to write run span');
             });
           },
+          recordToolAudit: (entry) => {
+            void dbAdapter.repositories.toolAudit.append(entry).catch((err) => {
+              pinoLog.warn({ err }, 'Failed to write tool audit entry');
+            });
+          },
         }
       : {}),
     providers: providerServices,
@@ -948,6 +954,13 @@ export async function buildApp() {
 
       // Register log routes
       await api.register(logRoutes, { authMiddleware });
+
+      if (dbAdapter) {
+        await api.register(toolAuditRoutes, {
+          authMiddleware,
+          store: dbAdapter.repositories.toolAudit,
+        });
+      }
 
       // Register task routes (requires DB)
       if (dbAdapter) {

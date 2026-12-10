@@ -21,7 +21,9 @@ import type { BuiltinTool } from '@aidyagent/runtime';
 import {
   parseFallbackModel,
   parseToolApprovalResponse,
+  type ToolAuditInput,
 } from '@aidyagent/shared-types';
+import { redactToolArgs } from '../tools/audit-redact.js';
 import type { BuiltinToolRegistry } from '../tools';
 import {
   ApprovalGrants,
@@ -294,6 +296,7 @@ export class SessionMessageService {
   private readonly inflightTools = new Map<string, AbortController>();
   /** Approvals the person has given (or been asked for) for risky tool calls. */
   private readonly approvalGrants = new ApprovalGrants();
+  private readonly recordToolAudit: ((entry: ToolAuditInput) => void) | undefined;
 
   // In-flight run-level AbortControllers so a user "Stop agent" can abort the
   // whole turn — the provider stream and any running tools (issue #376).
@@ -317,6 +320,7 @@ export class SessionMessageService {
     this.getPromptContext = options.getPromptContext;
     this.listOwnerMemories = options.listOwnerMemories;
     this.recordRunSpan = options.recordRunSpan;
+    this.recordToolAudit = options.recordToolAudit;
     this.modelPricing = options.modelPricing;
     this.maxToolRounds = options.maxToolRounds ?? 25;
     this.maxToolOutputChars = options.maxToolOutputChars ?? 24_000;
@@ -1489,11 +1493,20 @@ export class SessionMessageService {
     ) {
       const answer = parseToolApprovalResponse(input.content);
       if (answer) {
-        this.approvalGrants.resolve(
+        const grant = this.approvalGrants.resolve(
           input.sessionId,
           answer.grantId,
           answer.approved,
         );
+        if (grant) {
+          this.recordToolAudit?.({
+            sessionId: input.sessionId,
+            agentId: grant.agentId,
+            toolName: grant.toolName,
+            event: answer.approved ? 'approval_granted' : 'approval_denied',
+            args: redactToolArgs(grant.toolName, JSON.parse(grant.argsKey)),
+          });
+        }
       }
     }
 
@@ -2362,6 +2375,7 @@ export class SessionMessageService {
             const builtinTool =
               this.gateToolCall(
                 input.sessionId,
+                agentId,
                 tc,
                 realBuiltinTool !== undefined || tc.name.includes('::'),
                 input.attended !== true,
@@ -3188,13 +3202,26 @@ export class SessionMessageService {
    */
   private gateToolCall(
     sessionId: string,
+    agentId: string,
     tc: { name: string; arguments: Record<string, unknown> },
     callable: boolean,
     unattended: boolean,
   ): BuiltinTool | undefined {
-    if (!callable || unattended) return undefined;
+    if (!callable) return undefined;
     const policy = classifyToolCall(tc.name);
     if (policy.mode === 'allow') return undefined;
+    const audit = (event: ToolAuditInput['event']) =>
+      this.recordToolAudit?.({
+        sessionId,
+        agentId,
+        toolName: tc.name,
+        event,
+        args: redactToolArgs(tc.name, tc.arguments),
+      });
+    if (unattended) {
+      audit('ran_unattended');
+      return undefined;
+    }
     if (
       this.approvalGrants.consume(
         sessionId,
@@ -3203,6 +3230,7 @@ export class SessionMessageService {
         policy.scope,
       )
     ) {
+      audit('ran_with_approval');
       return undefined;
     }
     const standIn = (execute: BuiltinTool['execute']): BuiltinTool => ({
@@ -3213,10 +3241,12 @@ export class SessionMessageService {
     });
     const grant = this.approvalGrants.request(
       sessionId,
+      agentId,
       tc.name,
       tc.arguments,
       policy.scope,
     );
+    audit('approval_requested');
     const ui = buildApprovalSpec(grant, tc.name, tc.arguments);
     return standIn(async () => ({
       ok: true as const,

@@ -167,6 +167,10 @@ export type SessionMessageServiceOptions = {
   recordRunSpan?: (
     span: import('@aidyagent/shared-types').RunSpanInput,
   ) => void;
+  /** Receives an entry for every risky tool call; must not throw or block. */
+  recordToolAudit?: (
+    entry: import('@aidyagent/shared-types').ToolAuditInput,
+  ) => void;
   /** Attachment storage for image/audio chat media (requires DB) */
   attachments?: import('../attachments/service').AttachmentService;
   /**

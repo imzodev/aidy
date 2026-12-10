@@ -122,6 +122,7 @@ export class ApprovalGrants {
   /** Registers a pending request and returns it. */
   request(
     sessionId: string,
+    agentId: string,
     toolName: string,
     args: Record<string, unknown>,
     scope: ToolApprovalGrant['scope'],
@@ -130,6 +131,7 @@ export class ApprovalGrants {
     const grant: ToolApprovalGrant = {
       id: randomUUID().replace(/-/g, '').slice(0, 16),
       sessionId,
+      agentId,
       toolName,
       scope,
       argsKey: stableArgsKey(args),
@@ -140,19 +142,27 @@ export class ApprovalGrants {
     return grant;
   }
 
-  /** Records the person's answer. Ignored for an unknown or other session's id. */
-  resolve(sessionId: string, grantId: string, approved: boolean): void {
+  /**
+   * Records the person's answer and returns the request it answered, or
+   * undefined for an unknown, expired or other session's id.
+   */
+  resolve(
+    sessionId: string,
+    grantId: string,
+    approved: boolean,
+  ): ToolApprovalGrant | undefined {
     const grant = this.grants.get(grantId);
-    if (!grant || grant.sessionId !== sessionId) return;
+    if (!grant || grant.sessionId !== sessionId) return undefined;
     if (!approved) {
       this.grants.delete(grantId);
-      return;
+      return grant;
     }
     grant.approved = true;
     if (grant.scope === 'browser') {
       this.browserUntil.set(sessionId, this.now() + BROWSER_APPROVAL_WINDOW_MS);
       this.grants.delete(grantId);
     }
+    return grant;
   }
 
   /** True if the call is covered by an approval; a per-call grant is used up. */
