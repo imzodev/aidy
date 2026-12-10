@@ -34,6 +34,7 @@ import {
   listBuiltinTools,
   updateAgentTools,
   updateAgentReasoningEffort,
+  updateAgentToolApproval,
   updateAgentModel,
   updateAgentFallbackModels,
   updateAgentIdentity,
@@ -533,6 +534,27 @@ export function AgentsPage(props: AgentsPageProps) {
     }
   };
 
+  const [approvalError, setApprovalError] = createSignal<string | null>(null);
+  const handleToolApprovalChange = async (
+    key: 'attended' | 'unattended',
+    value: string,
+  ) => {
+    const agent = selectedAgent();
+    if (!agent) return;
+    const next = { ...agent.toolApproval, [key]: value };
+    setApprovalError(null);
+    try {
+      await updateAgentToolApproval(agent.id, next);
+      const response = await listAgents();
+      setAgents(response.items);
+      queryClient.setQueryData(['agents'], response);
+    } catch (err) {
+      setApprovalError(
+        err instanceof Error ? err.message : "Couldn't save tool approval",
+      );
+    }
+  };
+
   const handleToggleTool = async (toolName: string) => {
     const agent = selectedAgent();
     if (!agent) return;
@@ -935,6 +957,54 @@ export function AgentsPage(props: AgentsPageProps) {
                     </Show>
                   </div>
                 </Show>
+                {/* How risky tools (shell, deletes, sends, browser) are approved */}
+                <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                  <div class="flex items-center gap-2">
+                    <label class="font-medium" for="agent-approval-attended">
+                      Risky tools in chat:
+                    </label>
+                    <select
+                      id="agent-approval-attended"
+                      class="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs border-none focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      value={selectedAgent()!.toolApproval?.attended ?? 'ask'}
+                      onChange={(e) =>
+                        void handleToolApprovalChange(
+                          'attended',
+                          e.currentTarget.value,
+                        )
+                      }
+                    >
+                      <option value="ask">Ask me first</option>
+                      <option value="allow">Run without asking</option>
+                    </select>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <label class="font-medium" for="agent-approval-unattended">
+                      In background runs:
+                    </label>
+                    <select
+                      id="agent-approval-unattended"
+                      class="px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs border-none focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      value={
+                        selectedAgent()!.toolApproval?.unattended ?? 'allow'
+                      }
+                      onChange={(e) =>
+                        void handleToolApprovalChange(
+                          'unattended',
+                          e.currentTarget.value,
+                        )
+                      }
+                    >
+                      <option value="allow">Run</option>
+                      <option value="deny">Block</option>
+                    </select>
+                  </div>
+                  <Show when={approvalError()}>
+                    <span class="text-red-600 dark:text-red-400">
+                      {approvalError()}
+                    </span>
+                  </Show>
+                </div>
 
                 {/* Default thinking effort, for models with a known control */}
                 <Show when={resolveReasoningSupport(selectedAgent()!.model)}>

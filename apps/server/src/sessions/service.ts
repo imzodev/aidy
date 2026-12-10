@@ -21,6 +21,8 @@ import type { BuiltinTool } from '@aidyagent/runtime';
 import {
   parseFallbackModel,
   parseToolApprovalResponse,
+  resolveToolApproval,
+  type AgentToolApproval,
   type ToolAuditInput,
 } from '@aidyagent/shared-types';
 import { redactToolArgs } from '../tools/audit-redact.js';
@@ -2376,6 +2378,7 @@ export class SessionMessageService {
               this.gateToolCall(
                 input.sessionId,
                 agentId,
+                currentAgent?.toolApproval,
                 tc,
                 realBuiltinTool !== undefined || tc.name.includes('::'),
                 input.attended !== true,
@@ -3193,16 +3196,17 @@ export class SessionMessageService {
    * Append a message to a session
    */
   /**
-   * Returns a stand-in tool that asks the person for approval (interrupt
-   * card) when the call must not run yet. Returns undefined when the call may
-   * run: it needs no approval, an earlier approval covers it (used up here),
-   * or the run is unattended. Unattended runs (pulses, tasks, channels) keep
-   * their existing behaviour for now, since nobody is there to answer a card
-   * and refusing would break automations that already rely on these tools.
+   * Applies the agent's approval setting to a risky call. Returns a stand-in
+   * tool when the call must not run yet: it asks the person (interrupt card)
+   * or refuses (unattended runs of an agent set to deny). Returns undefined
+   * when the call may run: it needs no approval, the agent is set to allow it,
+   * or an earlier approval covers it (used up here). Unattended runs default
+   * to allow so existing automations keep working; nobody can answer a card.
    */
   private gateToolCall(
     sessionId: string,
     agentId: string,
+    approvalSetting: AgentToolApproval | undefined,
     tc: { name: string; arguments: Record<string, unknown> },
     callable: boolean,
     unattended: boolean,
@@ -3218,9 +3222,23 @@ export class SessionMessageService {
         event,
         args: redactToolArgs(tc.name, tc.arguments),
       });
-    if (unattended) {
-      audit('ran_unattended');
+    const decision = resolveToolApproval(approvalSetting, !unattended);
+    if (decision === 'allow') {
+      audit(unattended ? 'ran_unattended' : 'ran_auto_allowed');
       return undefined;
+    }
+    const standIn = (execute: BuiltinTool['execute']): BuiltinTool => ({
+      name: tc.name,
+      description: 'Approval gate',
+      parameters: { type: 'object', properties: {} },
+      execute,
+    });
+    if (decision === 'deny') {
+      audit('blocked');
+      return standIn(async () => ({
+        ok: false as const,
+        error: `Blocked: "${tc.name}" is not allowed for this agent when no one is in the chat to approve it. Do not retry; tell the user what you wanted to do instead.`,
+      }));
     }
     if (
       this.approvalGrants.consume(
@@ -3233,12 +3251,6 @@ export class SessionMessageService {
       audit('ran_with_approval');
       return undefined;
     }
-    const standIn = (execute: BuiltinTool['execute']): BuiltinTool => ({
-      name: tc.name,
-      description: 'Approval gate',
-      parameters: { type: 'object', properties: {} },
-      execute,
-    });
     const grant = this.approvalGrants.request(
       sessionId,
       agentId,

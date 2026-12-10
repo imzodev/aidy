@@ -9,6 +9,10 @@ export const TOOL_AUDIT_EVENTS = [
   'approval_denied',
   'ran_with_approval',
   'ran_unattended',
+  /** The agent is set to run risky tools without asking, in a chat. */
+  'ran_auto_allowed',
+  /** The agent is set to refuse risky tools in unattended runs. */
+  'blocked',
 ] as const;
 
 export type ToolAuditEvent = (typeof TOOL_AUDIT_EVENTS)[number];
