@@ -1,0 +1,10 @@
+{
+  "id": "concise",
+  "description": "Keeps a short explanation short and cheap",
+  "prompt": "Explain what a git branch is in two sentences.",
+  "checks": [
+    { "type": "reply_contains", "value": "branch" },
+    { "type": "max_tool_calls", "value": 0 },
+    { "type": "max_completion_tokens", "value": 300 }
+  ]
+}
