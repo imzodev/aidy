@@ -5,6 +5,7 @@ import type { CreateAgentInput } from '../types';
 import {
   AGENT_ATTENDED_APPROVAL_VALUES,
   AGENT_UNATTENDED_APPROVAL_VALUES,
+  type AgentRunBudget,
   type AgentToolApproval,
 } from '@aidyagent/shared-types';
 import type {
@@ -427,6 +428,38 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
     const result = agentRegistry.updateAgentToolApproval(
       agentId,
       setting && Object.keys(setting).length > 0 ? setting : undefined,
+    );
+    if (!result) {
+      reply.code(404);
+      return { error: 'Agent not found', agentId };
+    }
+    return result;
+  });
+
+  /**
+   * PATCH /agents/:agentId/run-budget
+   * Limits after which the agent stops calling tools and wraps up with a
+   * summary. Body: { maxTokens?: number | null, maxSeconds?: number | null }
+   * (positive integers; null or omitted = no limit). Both empty clears it.
+   */
+  app.patch('/agents/:agentId/run-budget', async (request, reply) => {
+    const { agentId } = request.params as { agentId: string };
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const budget: AgentRunBudget = {};
+    for (const key of ['maxTokens', 'maxSeconds'] as const) {
+      const value = body[key];
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+        reply.code(400);
+        return {
+          error: `Invalid request: ${key} must be a positive integer or null`,
+        };
+      }
+      budget[key] = value;
+    }
+    const result = agentRegistry.updateAgentRunBudget(
+      agentId,
+      Object.keys(budget).length > 0 ? budget : undefined,
     );
     if (!result) {
       reply.code(404);

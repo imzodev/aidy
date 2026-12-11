@@ -603,6 +603,7 @@ describe('SessionMessageService — ephemeral (private chat) sessions', () => {
 /** Build a streaming-capable service wired to a scripted invokeStream mock. */
 function makeStreamingService(opts: {
   maxToolRounds: number;
+  runBudget?: { maxTokens?: number; maxSeconds?: number };
   maxToolOutputChars?: number;
   maxContextTokens?: number;
   historyToolResultsKept?: number;
@@ -615,7 +616,12 @@ function makeStreamingService(opts: {
   }) => AsyncGenerator<unknown, void, unknown>;
 }) {
   const agents = new AgentRegistry();
-  agents.replaceAll([makeAgent(['echo'])]);
+  agents.replaceAll([
+    {
+      ...makeAgent(['echo']),
+      ...(opts.runBudget && { runBudget: opts.runBudget }),
+    },
+  ]);
   const builtinTools = new BuiltinToolRegistry();
   builtinTools.register(makeTool('echo', opts.echoExecute));
 
@@ -714,6 +720,50 @@ describe('SessionMessageService — agentic loop round exhaustion', () => {
     expect(lastReq.tools ?? []).toHaveLength(0);
     const firstReq = invokeStream.mock.calls[0]![0] as { tools?: unknown[] };
     expect((firstReq.tools ?? []).length).toBeGreaterThan(0);
+  });
+
+  it('winds the run down with a tool-less summary turn once the token budget is used', async () => {
+    const { service, invokeStream } = makeStreamingService({
+      maxToolRounds: 10,
+      runBudget: { maxTokens: 150 },
+      invokeStream: async function* (request) {
+        yield ok({ type: 'stream.started', providerId: 'mock', model: 'mock' });
+        yield ok({
+          type: 'stream.usage',
+          usage: { promptTokens: 90, completionTokens: 10, totalTokens: 100 },
+        });
+        if (request.tools && request.tools.length > 0) {
+          yield ok({
+            type: 'stream.tool_call',
+            toolCall: {
+              id: `tc_${Math.random()}`,
+              name: 'echo',
+              arguments: {},
+            },
+          });
+          yield ok({ type: 'stream.finished', finishReason: 'tool_calls' });
+        } else {
+          yield ok({ type: 'stream.content_delta', delta: 'SUMMARY' });
+          yield ok({ type: 'stream.finished', finishReason: 'stop' });
+        }
+      },
+    });
+
+    const session = await service.createSession('Budget');
+    const result = await submit(service, (session as { id: string }).id);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.assistantMessage.content).toBe('SUMMARY');
+    // 100 tokens after round 1, 200 after round 2 -> round 3 is the wrap-up.
+    expect(invokeStream).toHaveBeenCalledTimes(3);
+    const last = invokeStream.mock.calls[2]![0] as {
+      tools?: unknown[];
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(last.tools ?? []).toHaveLength(0);
+    expect(last.messages.at(-1)).toMatchObject({ role: 'system' });
+    expect(last.messages.at(-1)?.content).toContain('200 of 150 tokens');
   });
 
   it('substitutes a fallback message when the model reports finish_reason tool_calls but emits no tool call and no content', async () => {

@@ -330,6 +330,60 @@ describe('Agent Routes', () => {
     });
   });
 
+  describe('PATCH /agents/:agentId/run-budget', () => {
+    it('sets, partly clears and fully clears the budget', async () => {
+      const set = await app.inject({
+        method: 'PATCH',
+        url: '/api/agents/default/run-budget',
+        payload: { maxTokens: 50000, maxSeconds: 600 },
+      });
+      expect(set.statusCode).toBe(200);
+      expect(set.json().runBudget).toEqual({
+        maxTokens: 50000,
+        maxSeconds: 600,
+      });
+
+      const partial = await app.inject({
+        method: 'PATCH',
+        url: '/api/agents/default/run-budget',
+        payload: { maxTokens: null, maxSeconds: 600 },
+      });
+      expect(partial.json().runBudget).toEqual({ maxSeconds: 600 });
+
+      const cleared = await app.inject({
+        method: 'PATCH',
+        url: '/api/agents/default/run-budget',
+        payload: { maxTokens: null, maxSeconds: null },
+      });
+      expect(cleared.statusCode).toBe(200);
+      expect(cleared.json().runBudget).toBeUndefined();
+    });
+
+    it('rejects non-positive or non-integer limits', async () => {
+      for (const payload of [
+        { maxTokens: 0 },
+        { maxSeconds: 1.5 },
+        { maxTokens: '10' },
+      ]) {
+        const response = await app.inject({
+          method: 'PATCH',
+          url: '/api/agents/default/run-budget',
+          payload,
+        });
+        expect(response.statusCode).toBe(400);
+      }
+    });
+
+    it('returns 404 for an unknown agent', async () => {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/api/agents/nope/run-budget',
+        payload: { maxTokens: 1000 },
+      });
+      expect(response.statusCode).toBe(404);
+    });
+  });
+
   describe('PATCH /agents/:agentId/tools', () => {
     it('should update tools for an agent and return updated summary', async () => {
       const response = await app.inject({

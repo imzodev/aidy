@@ -19,10 +19,13 @@ import {
 } from '../mcp/workspace-file-refs';
 import type { BuiltinTool } from '@aidyagent/runtime';
 import {
+  checkRunBudget,
   parseFallbackModel,
   parseToolApprovalResponse,
   resolveToolApproval,
+  runBudgetNotice,
   type AgentToolApproval,
+  type RunBudgetExceeded,
   type ToolAuditInput,
 } from '@aidyagent/shared-types';
 import { redactToolArgs } from '../tools/audit-redact.js';
@@ -298,7 +301,9 @@ export class SessionMessageService {
   private readonly inflightTools = new Map<string, AbortController>();
   /** Approvals the person has given (or been asked for) for risky tool calls. */
   private readonly approvalGrants = new ApprovalGrants();
-  private readonly recordToolAudit: ((entry: ToolAuditInput) => void) | undefined;
+  private readonly recordToolAudit:
+    | ((entry: ToolAuditInput) => void)
+    | undefined;
 
   // In-flight run-level AbortControllers so a user "Stop agent" can abort the
   // whole turn — the provider stream and any running tools (issue #376).
@@ -1990,7 +1995,29 @@ export class SessionMessageService {
         maxRefusals: 3,
         isReadOnly: (name) => this.isReadOnlyTool(name),
       });
+      let budgetExceeded: RunBudgetExceeded | undefined;
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        if (!budgetExceeded && allTools.length > 0) {
+          budgetExceeded = checkRunBudget(agent?.runBudget, {
+            totalTokens: finalUsage.totalTokens,
+            elapsedMs: Date.now() - runStartAt,
+          });
+          if (budgetExceeded) {
+            this.logger?.warn(
+              {
+                sessionId: input.sessionId,
+                runId: run.id,
+                round,
+                ...budgetExceeded,
+              },
+              'Run budget reached — asking the agent to wrap up without tools',
+            );
+            loopMessages.push({
+              role: 'system',
+              content: runBudgetNotice(budgetExceeded),
+            });
+          }
+        }
         // On the final permitted round, stop offering tools so the model is
         // forced to turn what it has gathered into a text answer. Without this,
         // a task that exhausts the round budget ends right after the last
@@ -2004,7 +2031,10 @@ export class SessionMessageService {
         // The guard also ends the loop early when the model keeps repeating
         // calls it was already told not to repeat.
         const stuckRepeating = toolGuard.shouldForceFinalAnswer;
-        const isFinalRound = round === MAX_TOOL_ROUNDS - 1 || stuckRepeating;
+        const isFinalRound =
+          round === MAX_TOOL_ROUNDS - 1 ||
+          stuckRepeating ||
+          budgetExceeded !== undefined;
         const offerTools = allTools.length > 0 && !isFinalRound;
         if (isFinalRound && allTools.length > 0) {
           this.logger?.warn(
@@ -3101,6 +3131,7 @@ export class SessionMessageService {
           budgetTokens: contextBudget,
           compactionFired,
           summarized,
+          ...(budgetExceeded && { budgetExceeded }),
         },
         'Agentic run context summary',
       );

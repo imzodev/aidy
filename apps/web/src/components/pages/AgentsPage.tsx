@@ -35,6 +35,7 @@ import {
   updateAgentTools,
   updateAgentReasoningEffort,
   updateAgentToolApproval,
+  updateAgentRunBudget,
   updateAgentModel,
   updateAgentFallbackModels,
   updateAgentIdentity,
@@ -555,6 +556,43 @@ export function AgentsPage(props: AgentsPageProps) {
     }
   };
 
+  const budgetMinutes = (budget: Agent['runBudget']): number | '' =>
+    budget?.maxSeconds !== undefined ? Math.round(budget.maxSeconds / 60) : '';
+  const [budgetError, setBudgetError] = createSignal<string | null>(null);
+  // Blank = no limit. Time is entered in minutes, stored in seconds.
+  const handleRunBudgetChange = async (
+    key: 'maxTokens' | 'maxMinutes',
+    raw: string,
+  ) => {
+    const agent = selectedAgent();
+    if (!agent) return;
+    const value = raw.trim() === '' ? null : Number(raw);
+    if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+      setBudgetError('Enter a positive number, or leave it blank for no limit');
+      return;
+    }
+    const next = {
+      maxTokens: agent.runBudget?.maxTokens ?? null,
+      maxSeconds: agent.runBudget?.maxSeconds ?? null,
+    };
+    if (key === 'maxTokens') {
+      next.maxTokens = value === null ? null : Math.round(value);
+    } else {
+      next.maxSeconds = value === null ? null : Math.round(value * 60);
+    }
+    setBudgetError(null);
+    try {
+      await updateAgentRunBudget(agent.id, next);
+      const response = await listAgents();
+      setAgents(response.items);
+      queryClient.setQueryData(['agents'], response);
+    } catch (err) {
+      setBudgetError(
+        err instanceof Error ? err.message : "Couldn't save run budget",
+      );
+    }
+  };
+
   const handleToggleTool = async (toolName: string) => {
     const agent = selectedAgent();
     if (!agent) return;
@@ -1002,6 +1040,55 @@ export function AgentsPage(props: AgentsPageProps) {
                   <Show when={approvalError()}>
                     <span class="text-red-600 dark:text-red-400">
                       {approvalError()}
+                    </span>
+                  </Show>
+                </div>
+
+                {/* Per-run limits: past them the agent wraps up with a summary */}
+                <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                  <div class="flex items-center gap-2">
+                    <label class="font-medium" for="agent-budget-tokens">
+                      Max tokens per run:
+                    </label>
+                    <input
+                      id="agent-budget-tokens"
+                      type="number"
+                      min="1"
+                      step="1000"
+                      placeholder="No limit"
+                      class="w-28 px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs border-none focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      value={selectedAgent()!.runBudget?.maxTokens ?? ''}
+                      onChange={(e) =>
+                        void handleRunBudgetChange(
+                          'maxTokens',
+                          e.currentTarget.value,
+                        )
+                      }
+                    />
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <label class="font-medium" for="agent-budget-minutes">
+                      Max minutes per run:
+                    </label>
+                    <input
+                      id="agent-budget-minutes"
+                      type="number"
+                      min="1"
+                      step="1"
+                      placeholder="No limit"
+                      class="w-20 px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-xs border-none focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      value={budgetMinutes(selectedAgent()?.runBudget)}
+                      onChange={(e) =>
+                        void handleRunBudgetChange(
+                          'maxMinutes',
+                          e.currentTarget.value,
+                        )
+                      }
+                    />
+                  </div>
+                  <Show when={budgetError()}>
+                    <span class="text-red-600 dark:text-red-400">
+                      {budgetError()}
                     </span>
                   </Show>
                 </div>
