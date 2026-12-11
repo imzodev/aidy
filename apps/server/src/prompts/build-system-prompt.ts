@@ -631,6 +631,10 @@ You can call only the ${tools.length} tool(s) provided with this request${deferr
       guidelines += `- agents_invoke: USE THIS for fire-and-forget tasks (logging, background processing, independent research)
 `;
     }
+    if (availableTools.has('agents_parallel')) {
+      guidelines += `- agents_parallel: USE THIS when you have 2 or more independent tasks for agents; they run at the same time instead of one after another. Give each task complete instructions.
+`;
+    }
     if (hasAgentsInvoke && hasAgentsInvokeAwait) {
       guidelines += `- DECISION RULE: If the user asks you to invoke an agent and implies they want a result ("ask X to do Y"), ALWAYS use agents_invoke_await, NOT agents_invoke + sessions_read.
 `;
