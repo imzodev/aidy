@@ -863,6 +863,22 @@ registerCommand(
 // ============================================================================
 
 registerGroup({
+  name: 'eval',
+  description: 'Score the agent on repeatable tasks',
+  commands: {
+    'eval run': {
+      description: 'Run eval tasks against the server and score them',
+      usage:
+        'aidy eval run [--dir <path>] [--task <id>] [--agent <id>] [--model <id>] [--json]',
+      examples: [
+        'pnpm aidy eval run',
+        'pnpm aidy eval run --task basic-answer --json',
+      ],
+    },
+  },
+});
+
+registerGroup({
   name: 'sessions',
   description: 'Manage chat sessions',
   commands: {
@@ -965,6 +981,23 @@ registerCommand(
     description: 'List all runs for a session',
     usage: 'aidy sessions runs <sessionId>',
     examples: ['pnpm aidy sessions runs sess_abc123'],
+  },
+);
+
+registerCommand(
+  'eval run',
+  async (args: string[]) => {
+    const { evalRunHandler } = await import('./eval/run.js');
+    return evalRunHandler(args);
+  },
+  {
+    description: 'Run eval tasks against the server and score them',
+    usage:
+      'aidy eval run [--dir <path>] [--task <id>] [--agent <id>] [--model <id>] [--json]',
+    examples: [
+      'pnpm aidy eval run',
+      'pnpm aidy eval run --task basic-answer --json',
+    ],
   },
 );
 

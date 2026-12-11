@@ -593,6 +593,35 @@ aidy sessions runs <sessionId>
 
 ---
 
+### `eval` - Agent Evals
+
+Score the agent on repeatable tasks against a running server.
+
+#### `eval run`
+
+Run every task in `evals/tasks/*.json` (or `--dir`) through a temporary
+session, then score the reply and the run trace against each task's checks.
+Check types: `reply_contains`, `reply_not_contains`, `reply_matches`,
+`tool_called`, `tool_not_called`, `max_tool_calls`, `max_failures`,
+`max_tokens`, `max_completion_tokens`. Exits 1 if any task fails.
+
+```bash
+aidy eval run
+aidy eval run --task basic-answer --json
+aidy eval run --agent coder --provider anthropic --model claude-sonnet-5-5
+```
+
+| Option            | Description                              |
+| ----------------- | ---------------------------------------- |
+| `--dir <path>`    | Task directory (default `./evals/tasks`) |
+| `--task <id>`     | Run only this task (repeatable)          |
+| `--agent <id>`    | Agent to run the tasks as                |
+| `--provider <id>` | Provider id (use with `--model`)         |
+| `--model <id>`    | Model id                                 |
+| `--json`          | Print the report as JSON                 |
+
+---
+
 ### `mcp` - MCP Server Management
 
 Commands for managing Model Context Protocol servers.
