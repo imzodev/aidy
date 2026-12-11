@@ -112,6 +112,12 @@ export class RunEventEmitter {
     runId: string;
     sessionId: string;
     agentId: string;
+    /**
+     * 'resume' marks a run the server started itself to continue one a
+     * restart cut off. No client asked for it, so the WebSocket layer uses
+     * this to push it to whoever has the session open.
+     */
+    origin?: 'resume';
   }): void {
     this.emit({
       type: 'run.queued',
@@ -119,7 +125,7 @@ export class RunEventEmitter {
       sessionId: params.sessionId,
       agentId: params.agentId,
       timestamp: new Date().toISOString(),
-      data: {},
+      data: params.origin !== undefined ? { origin: params.origin } : {},
     });
   }
 

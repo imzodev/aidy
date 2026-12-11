@@ -92,6 +92,7 @@ import { DbMcpOAuthStore, McpOAuthService, usesOAuth } from './mcp/oauth';
 import { DbOAuthStateStore } from './providers/oauth/state-store';
 import { createProviderServices } from './providers';
 import { SessionMessageService } from './sessions/service';
+import { recoverInterruptedRuns } from './sessions/run-resume.js';
 import { createAgentRegistry } from './agents';
 import { RunEventEmitter } from './dispatch';
 import {
@@ -1334,6 +1335,7 @@ export async function buildApp() {
   // Start scheduler after server is ready
   let stuckSubtaskInterval: ReturnType<typeof setInterval> | undefined;
   let stuckRunInterval: ReturnType<typeof setInterval> | undefined;
+  let cancelRunResumes: (() => void) | undefined;
   app.addHook('onReady', async () => {
     if (scheduler) {
       // Recover any stuck jobs from previous run
@@ -1363,9 +1365,10 @@ export async function buildApp() {
     // Recover / reap stuck agent runs. The streaming consume loop has no
     // timeout, so a hung provider stream — or a process restart mid-run —
     // leaves a session_run pinned at `running` forever, with no terminal
-    // status. On startup, fail any `running` run (it is orphaned from a prior
-    // process); then periodically fail runs that have been `running` far longer
-    // than any real run should take.
+    // status. On startup, continue the runs a restart cut off in web chats and
+    // chat channels, and fail any other `running` run (it is orphaned from a
+    // prior process); then periodically fail runs that have been `running` far
+    // longer than any real run should take.
     if (dbAdapter) {
       const runsRepo = dbAdapter.repositories.sessionRuns;
       const RUN_STUCK_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
@@ -1387,9 +1390,23 @@ export async function buildApp() {
         if (failed > 0) log.warn(`Reaped ${failed} stuck run(s)`);
       };
 
-      await reapStuckRuns(0).catch((err) =>
-        log.error('Startup stuck-run recovery failed', err),
-      );
+      const resumeService = sessionService;
+      if (resumeService) {
+        cancelRunResumes = await recoverInterruptedRuns({
+          runsRepo,
+          sessionService: resumeService,
+          runEvents,
+          sendToConversation: (sessionId, text) =>
+            assistant.sendToConversation(sessionId, text),
+        }).catch((err: unknown) => {
+          log.error('Startup interrupted-run recovery failed', err);
+          return undefined;
+        });
+      } else {
+        await reapStuckRuns(0).catch((err) =>
+          log.error('Startup stuck-run recovery failed', err),
+        );
+      }
       stuckRunInterval = setInterval(
         () => {
           reapStuckRuns(RUN_STUCK_TIMEOUT_MS).catch((err) => {
@@ -1468,6 +1485,7 @@ export async function buildApp() {
     if (stuckRunInterval) {
       clearInterval(stuckRunInterval);
     }
+    cancelRunResumes?.();
     if (recurringTasksService) {
       await recurringTasksService.stop();
     }

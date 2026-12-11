@@ -700,6 +700,19 @@ export const websocketGatewayPlugin: FastifyPluginAsync<
   gateway.streamManager.start();
   // Start buffering in-progress run streams for resume-on-reconnect (#450).
   gateway.runStreamBuffer.start();
+  // A run the server continues after a restart has no client that asked for
+  // it: push it to every connection that has its session open. Subscribing on
+  // run.queued means they receive run.started and everything after it.
+  const stopResumeFanout = fastify.services.runEvents.subscribeAll((event) => {
+    if (event.type !== 'run.queued' || event.data['origin'] !== 'resume') {
+      return;
+    }
+    for (const sub of gateway.subscriptionManager.getSessionSubscriptions(
+      event.sessionId,
+    )) {
+      gateway.streamManager.subscribeToRun(event.runId, sub.connectionId);
+    }
+  });
 
   // Store gateway in app
   fastify.decorate('websocketGateway', gateway);
@@ -1031,6 +1044,7 @@ export const websocketGatewayPlugin: FastifyPluginAsync<
   fastify.addHook('onClose', async () => {
     clearInterval(heartbeatInterval);
     clearInterval(cleanupInterval);
+    stopResumeFanout();
     await gateway.shutdown();
     fastify.log.info('WebSocket gateway shutdown complete');
   });
