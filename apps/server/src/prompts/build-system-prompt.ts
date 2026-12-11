@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { platform } from 'node:os';
 import { parseSkillMd } from '../skills/parser';
 import { logger } from '../lib/logger';
+import { UNTRUSTED_CONTENT_RULE } from '../tools/untrusted-content.js';
 
 /**
  * The facts about an installed addon an agent needs before it can review or
@@ -327,6 +328,7 @@ export async function buildSystemPrompt(
   // idioms (head, sed, awk, xargs, jq) and fail on Windows hosts with
   // "is not recognized as an internal or external command".
   prompt += buildRuntimeOsBlock(platform());
+  prompt += UNTRUSTED_CONTENT_RULE;
   if (options.context) {
     prompt += buildDynamicContextBlock(options.context);
   }
