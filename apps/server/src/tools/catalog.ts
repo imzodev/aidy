@@ -51,8 +51,20 @@ export const agentsInvokeAwaitMeta: ToolMeta = {
     "ALWAYS use this when you need the agent's response to complete your current task. " +
     'Examples: asking a question, requesting analysis, validation, sequential tasks, ' +
     'any case where you need to use the result in your next step. ' +
-    "Returns the agent's full response after waiting up to 30 seconds. " +
+    "Returns the agent's full response after waiting up to 10 minutes. " +
+    'To hand several independent tasks to agents at once, use agents_parallel instead. ' +
     'Use agents_list to discover available agent IDs.',
+};
+
+export const agentsParallelMeta: ToolMeta = {
+  name: 'agents_parallel',
+  category: 'Agents',
+  description:
+    'Run up to 5 independent tasks on agents AT THE SAME TIME and wait for all of them. ' +
+    'Use this instead of several agents_invoke_await calls when the tasks do not depend on each other ' +
+    '(e.g. research three topics, review several files). Each task runs in its own new session and ' +
+    'cannot see the others or this conversation, so give each one complete instructions. ' +
+    "Returns every agent's response, in task order, after waiting up to 10 minutes.",
 };
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
@@ -347,7 +359,7 @@ export const renderUiMeta: ToolMeta = {
     'Show the user an interactive UI inside the chat and wait for their answer: a form to fill in, ' +
     'an approve/reject card, a table to pick rows from, or a stat/chart view. ' +
     'Use it instead of asking several questions in text, or to get approval before a consequential action. ' +
-    'The run pauses; the user\'s submitted values arrive as their next message.',
+    "The run pauses; the user's submitted values arrive as their next message.",
 };
 
 export const updateUiMeta: ToolMeta = {
@@ -897,6 +909,7 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   agentSetAppearanceMeta,
   agentsInvokeMeta,
   agentsInvokeAwaitMeta,
+  agentsParallelMeta,
   sessionsCreateMeta,
   sessionsListMeta,
   sessionsReadMeta,

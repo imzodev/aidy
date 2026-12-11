@@ -1316,6 +1316,18 @@ describe('enabledBuiltinTools', () => {
     ]);
   });
 
+  it('gives agents_parallel to any agent that can wait on another agent', () => {
+    expect(enabledBuiltinTools(['agents_invoke_await'], false)).toContain(
+      'agents_parallel',
+    );
+    expect(enabledBuiltinTools(['agents_invoke'], false)).not.toContain(
+      'agents_parallel',
+    );
+    expect(enabledBuiltinTools(['agents_invoke_await'], true)).not.toContain(
+      'agents_parallel',
+    );
+  });
+
   it('keeps tools that write outside a private chat out of it', () => {
     const tools = enabledBuiltinTools(['workspace_read', 'memory_save'], true);
     expect(tools).toContain('workspace_read');
