@@ -348,7 +348,10 @@ export async function buildApp() {
     workspaceBaseDir: env.WORKSPACE_BASE_DIR,
   });
 
-  const execService = createExecService();
+  const execService = createExecService({ sandbox: env.AIDY_EXEC_SANDBOX });
+  // Detect at boot so the sandbox status is logged once, not on the first
+  // command an agent runs.
+  execService.getSandboxKind();
 
   // Create AddonService early so it can be injected into the builtin tool registry
   const addonManifestValidator = new ManifestValidator();

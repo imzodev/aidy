@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createExecService } from './service';
+import { detectSandbox } from './sandbox.js';
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -81,4 +85,85 @@ describe('ExecService.run', () => {
     expect(result.exitCode).toBe(124);
     expect(result.cancelled).toBeFalsy();
   }, 10_000);
+});
+
+describe('ExecService sandbox mode', () => {
+  it('refuses to run when a sandbox is required but unavailable', async () => {
+    const exec = createExecService({
+      sandbox: 'required',
+      detectSandbox: () => 'none',
+    });
+    const result = await exec.run('echo hi');
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('sandbox is required');
+  });
+
+  it('runs unsandboxed in auto mode when no sandbox exists', async () => {
+    const exec = createExecService({ detectSandbox: () => 'none' });
+    expect(exec.getSandboxKind()).toBe('none');
+    const result = await exec.run('echo hi');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('hi');
+  });
+
+  it('never detects when off, and detects once otherwise', () => {
+    let calls = 0;
+    const detect = () => {
+      calls++;
+      return 'none' as const;
+    };
+    expect(
+      createExecService({
+        sandbox: 'off',
+        detectSandbox: detect,
+      }).getSandboxKind(),
+    ).toBe('none');
+    expect(calls).toBe(0);
+    const exec = createExecService({ detectSandbox: detect });
+    exec.getSandboxKind();
+    exec.getSandboxKind();
+    expect(calls).toBe(1);
+  });
+});
+
+// Real enforcement check; runs only where bubblewrap works (Linux CI with it
+// installed, servers provisioned by install.sh).
+const HAS_BWRAP = detectSandbox(process.platform) === 'bwrap';
+describe.skipIf(!HAS_BWRAP)('ExecService under bubblewrap', () => {
+  it('allows writes in the workspace and blocks them elsewhere', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'aidy-sbx-'));
+    const workspace = join(root, 'ws');
+    const outside = join(root, 'outside');
+    mkdirSync(workspace);
+    mkdirSync(outside);
+    try {
+      const exec = createExecService({ sandbox: 'required' });
+      const inside = await exec.run('echo ok > inside.txt', workspace, {
+        writableRoot: workspace,
+      });
+      expect(inside.exitCode).toBe(0);
+      expect(existsSync(join(workspace, 'inside.txt'))).toBe(true);
+
+      const escaped = await exec.run(
+        `echo no > ${join(outside, 'x.txt')}`,
+        workspace,
+        { writableRoot: workspace },
+      );
+      expect(escaped.exitCode).not.toBe(0);
+      expect(existsSync(join(outside, 'x.txt'))).toBe(false);
+
+      // /tmp is replaced inside the sandbox, so also try a host path outside
+      // /tmp to prove the read-only root itself holds.
+      const hostPath = join(process.cwd(), '.aidy-sandbox-probe');
+      const host = await exec.run(`echo no > ${hostPath}`, workspace, {
+        writableRoot: workspace,
+      });
+      expect(host.exitCode).not.toBe(0);
+      expect(existsSync(hostPath)).toBe(false);
+      rmSync(hostPath, { force: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

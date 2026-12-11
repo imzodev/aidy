@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createLogger } from '../lib/logger';
 import { buildScrubbedEnv } from './env';
+import { buildSandboxedSpawn, detectSandbox } from './sandbox.js';
+import type { ExecSandboxKind, ExecSandboxMode } from '@aidyagent/shared-types';
 
 const log = createLogger('exec');
 
@@ -15,6 +17,10 @@ export interface ExecServiceOptions {
    * readable by every command the agent runs.
    */
   envAllowlist?: string[];
+  /** OS sandbox for commands. Default: 'auto'. */
+  sandbox?: ExecSandboxMode;
+  /** Override host detection (tests). */
+  detectSandbox?: () => ExecSandboxKind;
 }
 
 export interface ExecResult {
@@ -34,6 +40,11 @@ export interface ExecRunOptions {
   signal?: AbortSignal;
   /** Called for each captured stdout/stderr chunk as it arrives (live output). */
   onOutput?: (chunk: { stream: 'stdout' | 'stderr'; data: string }) => void;
+  /**
+   * The only directory the command may write to when sandboxed (the agent
+   * workspace). Defaults to `cwd`.
+   */
+  writableRoot?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -82,11 +93,38 @@ export class ExecService {
   private readonly maxOutputBytes: number;
   /** Scrubbed environment handed to every spawned command (no secrets). */
   private readonly env: NodeJS.ProcessEnv;
+  private readonly sandboxMode: ExecSandboxMode;
+  private readonly detect: () => ExecSandboxKind;
+  private sandboxKind: ExecSandboxKind | undefined;
 
   constructor(options: ExecServiceOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     this.env = buildScrubbedEnv(process.env, options.envAllowlist ?? []);
+    this.sandboxMode = options.sandbox ?? 'auto';
+    this.detect =
+      options.detectSandbox ?? (() => detectSandbox(process.platform));
+  }
+
+  /** The sandbox commands run in, detected once on first use. */
+  getSandboxKind(): ExecSandboxKind {
+    if (this.sandboxMode === 'off') return 'none';
+    if (this.sandboxKind === undefined) {
+      this.sandboxKind = this.detect();
+      if (this.sandboxKind === 'none') {
+        log.warn(
+          this.sandboxMode === 'required'
+            ? 'exec: no OS sandbox available and AIDY_EXEC_SANDBOX=required — exec_run will refuse to run commands'
+            : 'exec: no OS sandbox available (bubblewrap on Linux, sandbox-exec on macOS) — commands run unsandboxed',
+          { platform: process.platform },
+        );
+      } else {
+        log.info('exec: commands run in an OS sandbox', {
+          sandbox: this.sandboxKind,
+        });
+      }
+    }
+    return this.sandboxKind;
   }
 
   /**
@@ -120,6 +158,21 @@ export class ExecService {
     const signal = options?.signal;
     const onOutput = options?.onOutput;
 
+    const sandbox = this.getSandboxKind();
+    if (sandbox === 'none' && this.sandboxMode === 'required') {
+      return Promise.resolve({
+        stdout: '',
+        stderr:
+          'Command refused: an OS sandbox is required (AIDY_EXEC_SANDBOX=required) but none is available on this host. Install bubblewrap (Linux) or set AIDY_EXEC_SANDBOX=auto.',
+        exitCode: 1,
+        timedOut: false,
+      });
+    }
+    const spawnSpec = buildSandboxedSpawn(sandbox, SHELL, SHELL_FLAG, command, {
+      cwd: cwd ?? process.cwd(),
+      writableRoot: options?.writableRoot ?? cwd ?? process.cwd(),
+    });
+
     // Already-cancelled before we even spawn.
     if (signal?.aborted) {
       return Promise.resolve({
@@ -139,13 +192,13 @@ export class ExecService {
       let cancelled = false;
       let settled = false;
 
-      log.debug('exec: spawning command', { command, cwd });
+      log.debug('exec: spawning command', { command, cwd, sandbox });
 
-      const child = spawn(SHELL, [SHELL_FLAG, command], {
+      const child = spawn(spawnSpec.file, spawnSpec.args, {
         cwd,
         // Scrubbed env — never the server's full process.env (which holds
         // DB creds, JWT secret, credential master key, provider API keys).
-        env: this.env,
+        env: { ...this.env, ...spawnSpec.env },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 
