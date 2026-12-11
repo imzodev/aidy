@@ -35,4 +35,5 @@ export * from './agent-loop.js';
 export * from './reasoning.js';
 export * from './run-trace.js';
 export * from './run-budget.js';
+export * from './run-resume.js';
 export * from './evals.js';

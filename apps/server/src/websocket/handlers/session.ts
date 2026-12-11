@@ -10,6 +10,10 @@ import type { StreamManager } from '../streaming';
 import type { SubscriptionManager } from '../subscriptions';
 import type { RunStreamBuffer } from '../run-stream-buffer';
 import type { RunEventEmitter } from '../../dispatch/events';
+import {
+  emitRunCompleted,
+  forwardStreamEvent,
+} from '../../dispatch/forward-stream-event.js';
 import type { HandlerContext } from '../index';
 import {
   type WSMessage,
@@ -731,68 +735,14 @@ export class SessionHandler {
         ...(request.payload.attachmentIds?.length && {
           attachmentIds: request.payload.attachmentIds,
         }),
+        resumable: 'chat',
         onStreamEvent: (event) => {
-          switch (event.type) {
-            case 'delta':
-              this.runEvents?.emitDelta({
-                runId,
-                sessionId,
-                agentId,
-                content: event.content ?? '',
-                delta: event.content ?? '',
-              });
-              break;
-            case 'tool_call':
-              this.runEvents?.emitToolCall({
-                runId,
-                sessionId,
-                agentId,
-                toolCall: event.toolCall!,
-              });
-              break;
-            case 'exec_output':
-              this.runEvents?.emitExecOutput({
-                runId,
-                sessionId,
-                agentId,
-                toolCallId: event.toolCallId,
-                stream: event.stream,
-                chunk: event.data,
-              });
-              break;
-            case 'tool_cancelled':
-              this.runEvents?.emitToolCancelled({
-                runId,
-                sessionId,
-                agentId,
-                toolCallId: event.toolCallId,
-              });
-              break;
-            case 'usage':
-              // Usage will be included in completion
-              break;
-            case 'error':
-              this.runEvents?.emitFailed({
-                runId,
-                sessionId,
-                agentId,
-                errorCode: event.error?.code ?? 'streaming_error',
-                errorMessage: event.error?.message ?? 'Streaming error',
-              });
-              break;
-            case 'choices':
-              this.runEvents?.emitChoices({
-                runId,
-                sessionId,
-                agentId,
-                ...(event.question !== undefined && {
-                  question: event.question,
-                }),
-                choices: event.choices,
-                ...(event.ui !== undefined && { ui: event.ui }),
-                ...(event.app !== undefined && { app: event.app }),
-              });
-              break;
+          if (this.runEvents) {
+            forwardStreamEvent(
+              this.runEvents,
+              { runId, sessionId, agentId },
+              event,
+            );
           }
         },
       });
@@ -815,31 +765,17 @@ export class SessionHandler {
         const assistantMessage = result.assistantMessage as SessionMessage;
 
         // Emit completion with final usage
-        const runWithUsage = run as SessionRun & {
-          cacheReadTokens?: number | null;
-          cacheCreationTokens?: number | null;
-          cost?: number | null;
-        };
-        this.runEvents?.emitCompleted({
-          runId,
-          sessionId,
-          agentId,
-          finishReason: run.finishReason ?? 'stop',
-          ...(run.promptTokens != null && {
-            usage: {
-              promptTokens: run.promptTokens,
-              completionTokens: run.completionTokens ?? 0,
-              totalTokens: run.totalTokens ?? 0,
-              ...(runWithUsage.cacheReadTokens != null && {
-                cacheReadTokens: runWithUsage.cacheReadTokens,
-              }),
-              ...(runWithUsage.cacheCreationTokens != null && {
-                cacheCreationTokens: runWithUsage.cacheCreationTokens,
-              }),
+        if (this.runEvents) {
+          emitRunCompleted(
+            this.runEvents,
+            { runId, sessionId, agentId },
+            run as SessionRun & {
+              cacheReadTokens?: number | null;
+              cacheCreationTokens?: number | null;
+              cost?: number | null;
             },
-          }),
-          ...(runWithUsage.cost != null && { cost: runWithUsage.cost }),
-        });
+          );
+        }
 
         this.logger.info(
           { sessionId, runId, messageId: assistantMessage.id },
