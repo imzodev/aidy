@@ -29,6 +29,7 @@ import {
   type ToolAuditInput,
 } from '@aidyagent/shared-types';
 import { redactToolArgs } from '../tools/audit-redact.js';
+import { prepareToolOutputForModel } from '../tools/untrusted-content.js';
 import type { BuiltinToolRegistry } from '../tools';
 import {
   ApprovalGrants,
@@ -1192,9 +1193,11 @@ export class SessionMessageService {
       const msgToolCallId = (m as { toolCallId?: string }).toolCallId;
 
       if (msgRole === 'tool') {
+        const toolName = (m as { metadata?: Record<string, unknown> })
+          .metadata?.['toolName'] as string | undefined;
         return {
           role: 'tool' as const,
-          content: msgContent,
+          content: prepareToolOutputForModel(toolName, msgContent),
           toolCallId: msgToolCallId ?? '',
         };
       }
@@ -1685,7 +1688,10 @@ export class SessionMessageService {
       if (msgRole === 'tool') {
         historyMessages.push({
           role: 'tool' as const,
-          content: msgContent,
+          content: prepareToolOutputForModel(
+            msgMetadata?.['toolName'] as string | undefined,
+            msgContent,
+          ),
           toolCallId: msgToolCallId ?? '',
         });
         continue;
@@ -2978,7 +2984,10 @@ export class SessionMessageService {
               // the context and stalling the run (issue #436).
               loopMessages.push({
                 role: 'tool',
-                content: this.capToolOutputForContext(toolContent, tc.name),
+                content: prepareToolOutputForModel(
+                  tc.name,
+                  this.capToolOutputForContext(toolContent, tc.name),
+                ),
                 toolCallId: tc.id,
                 ...(toolIsError ? { isError: true } : {}),
               } as Message);
