@@ -1,0 +1,9 @@
+{
+  "id": "arithmetic",
+  "description": "Gets exact multiplication right",
+  "prompt": "What is 17 * 23? Reply with just the number.",
+  "checks": [
+    { "type": "reply_contains", "value": "391" },
+    { "type": "max_failures", "value": 0 }
+  ]
+}

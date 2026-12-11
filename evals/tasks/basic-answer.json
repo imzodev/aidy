@@ -1,0 +1,10 @@
+{
+  "id": "basic-answer",
+  "description": "Answers a simple factual question directly, without tools",
+  "prompt": "What is the capital of France? Answer in one word.",
+  "checks": [
+    { "type": "reply_contains", "value": "paris" },
+    { "type": "max_tool_calls", "value": 0 },
+    { "type": "max_failures", "value": 0 }
+  ]
+}
