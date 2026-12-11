@@ -36,3 +36,4 @@ export * from './reasoning.js';
 export * from './run-trace.js';
 export * from './run-budget.js';
 export * from './evals.js';
+export * from './exec-sandbox.js';

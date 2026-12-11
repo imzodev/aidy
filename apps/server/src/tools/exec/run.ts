@@ -80,6 +80,7 @@ export function createExecRunTool(
       }
 
       const result = await exec.run(command, resolvedCwd, {
+        writableRoot: workspaceRoot,
         ...(ctx.signal ? { signal: ctx.signal } : {}),
         ...(ctx.onOutput ? { onOutput: ctx.onOutput } : {}),
       });
