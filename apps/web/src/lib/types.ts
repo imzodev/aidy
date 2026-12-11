@@ -141,6 +141,8 @@ export type Agent = {
   fallbackModels?: string[];
   /** How risky tools are approved; absent = ask in chat, allow unattended. */
   toolApproval?: import('@aidyagent/shared-types').AgentToolApproval;
+  /** Limits after which the agent wraps up; absent = no limit. */
+  runBudget?: import('@aidyagent/shared-types').AgentRunBudget;
   tags?: string[];
   tools?: string[];
   skills?: string[];

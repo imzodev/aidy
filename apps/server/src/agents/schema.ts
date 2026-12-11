@@ -10,6 +10,7 @@ import {
   REASONING_EFFORT_VALUES,
   type AgentIdentity,
   type AgentToolApproval,
+  type AgentRunBudget,
   type McpServerRef,
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
@@ -179,6 +180,13 @@ export const AgentSchema = z.object({
       unattended: z.enum(AGENT_UNATTENDED_APPROVAL_VALUES).optional(),
     })
     .optional(),
+  // Graceful stop: past either limit the agent wraps up with a summary.
+  runBudget: z
+    .object({
+      maxTokens: z.number().int().positive().optional(),
+      maxSeconds: z.number().int().positive().optional(),
+    })
+    .optional(),
   description: z.string().optional(),
 
   // MCP server references - tools from external MCP server processes
@@ -231,6 +239,7 @@ export type AgentSummary = {
   reasoningEffort?: ReasoningEffort | undefined;
   fallbackModels?: string[] | undefined;
   toolApproval?: AgentToolApproval | undefined;
+  runBudget?: AgentRunBudget | undefined;
   workspace?: WorkspaceConfig | undefined;
   identity?: AgentIdentity | undefined;
 };
@@ -303,6 +312,7 @@ export function toAgentSummary(agent: Agent): AgentSummary {
     reasoningEffort: agent.reasoningEffort,
     fallbackModels: agent.fallbackModels,
     toolApproval: agent.toolApproval,
+    runBudget: agent.runBudget,
     workspace: agent.workspace,
     identity: agent.identity,
   };

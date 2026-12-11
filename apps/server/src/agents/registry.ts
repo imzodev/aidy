@@ -12,6 +12,7 @@ import {
 import type { CreateAgentInput } from '../types';
 import type {
   AgentIdentity,
+  AgentRunBudget,
   AgentToolApproval,
   ReasoningEffort,
 } from '@aidyagent/shared-types';
@@ -404,6 +405,30 @@ export class AgentRegistry {
       if (idx !== -1) {
         if (toolApproval) agents[idx]!['toolApproval'] = toolApproval;
         else delete agents[idx]!['toolApproval'];
+      }
+    });
+    return toAgentSummary(updated);
+  }
+
+  /**
+   * Set or clear (undefined) the agent's run budget, in memory and on disk.
+   */
+  updateAgentRunBudget(
+    agentId: string,
+    runBudget: AgentRunBudget | undefined,
+  ): AgentSummary | undefined {
+    this.ensureLoaded();
+    const agent = this.agents.get(agentId);
+    if (!agent) return undefined;
+
+    const { runBudget: _previous, ...rest } = agent;
+    const updated: Agent = runBudget ? { ...rest, runBudget } : rest;
+    this.agents.set(agentId, updated);
+    this.persistConfig((agents) => {
+      const idx = agents.findIndex((a) => a['id'] === agentId);
+      if (idx !== -1) {
+        if (runBudget) agents[idx]!['runBudget'] = runBudget;
+        else delete agents[idx]!['runBudget'];
       }
     });
     return toAgentSummary(updated);
