@@ -182,9 +182,29 @@ jobs:
         # `build -- --target ...` and ignores the real flag) — confirmed
         # locally. `pnpm exec` calls the binary directly, no run-script arg
         # forwarding involved, so the args actually arrive as typed.
+        #
+        # On macOS the last step, packing the .dmg (bundle_dmg.sh: hdiutil
+        # plus Finder), fails now and then on hosted runners with nothing
+        # wrong in the app. A retry reuses the compiled binary, so it only
+        # redoes the bundling; leftover mounted or half-written images from
+        # the failed try are cleared first so they can't block the next one.
         run: |
           if [ "${{ matrix.platform }}" = "macos-latest" ]; then
-            pnpm --filter @aidyagent/desktop exec tauri build --target universal-apple-darwin
+            dmg_dir=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg
+            for attempt in 1 2 3; do
+              if pnpm --filter @aidyagent/desktop exec tauri build --target universal-apple-darwin; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                exit 1
+              fi
+              echo "::warning::macOS bundling failed (attempt $attempt of 3), retrying"
+              for volume in /Volumes/Aidy*; do
+                [ -d "$volume" ] && hdiutil detach "$volume" -force || true
+              done
+              rm -f "$dmg_dir"/rw.*.dmg
+              sleep 10
+            done
           else
             pnpm --filter @aidyagent/desktop exec tauri build
           fi
