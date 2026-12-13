@@ -8,6 +8,7 @@ import {
   createAgentsInvokeTool,
   createAgentsInvokeAndWaitTool,
 } from './invoke.js';
+import { createAgentsParallelTool } from './parallel.js';
 
 export { createAgentsListTool } from './list.js';
 export { createAgentsCreateTool } from './create.js';
@@ -16,10 +17,13 @@ export {
   createAgentsInvokeTool,
   createAgentsInvokeAndWaitTool,
 } from './invoke.js';
+export { createAgentsParallelTool } from './parallel.js';
 
 export type AgentToolsDeps = {
   registry: AgentRegistry;
   getSessionService?: () => SessionMessageService;
+  /** How long to wait for a sub-agent; defaults to SUB_AGENT_TIMEOUT_MS. */
+  subAgentTimeoutMs?: number;
 };
 
 export function createAgentTools(deps: AgentToolsDeps): BuiltinTool[] {
@@ -29,5 +33,6 @@ export function createAgentTools(deps: AgentToolsDeps): BuiltinTool[] {
     createAgentSetAppearanceTool(deps.registry),
     createAgentsInvokeTool(deps),
     createAgentsInvokeAndWaitTool(deps),
+    createAgentsParallelTool(deps),
   ];
 }

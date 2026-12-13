@@ -179,6 +179,11 @@ export function enabledBuiltinTools(
   const tools = [
     ...new Set([
       ...(agentTools ?? []),
+      // Fanning out is the same permission as waiting on one agent, so an
+      // agent that may delegate gets it without a config change.
+      ...(agentTools?.includes('agents_invoke_await')
+        ? ['agents_parallel']
+        : []),
       ...ALWAYS_ON_TOOLS,
       ...(hasSkills ? ['skill_read'] : []),
     ]),
@@ -195,6 +200,7 @@ const EPHEMERAL_UNSAFE_TOOLS = new Set([
   'sessions_send',
   'agents_invoke',
   'agents_invoke_await',
+  'agents_parallel',
   'agents_create',
   'tasks_create',
   'tasks_update',

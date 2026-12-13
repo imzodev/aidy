@@ -265,7 +265,8 @@ describe('agents_invoke tool', () => {
     expect(names).toContain('agent_set_appearance');
     expect(names).toContain('agents_invoke');
     expect(names).toContain('agents_invoke_await');
-    expect(names).toHaveLength(5);
+    expect(names).toContain('agents_parallel');
+    expect(names).toHaveLength(6);
   });
 });
 
@@ -333,39 +334,28 @@ describe('agents_invoke_await tool', () => {
       expect(result.error).toMatch(/Session service is not available/);
   });
 
-  // ── Success with polling ────────────────────────────────────────────────────
+  // ── Waiting on the dispatched run ─────────────────────────────────────────
 
-  it('waits for agent completion and returns response', async () => {
-    let callCount = 0;
-    const svc = makeSessionService({
-      dispatchAgent: vi.fn().mockResolvedValue({
-        ok: true,
-        sessionId: 'sess-abc',
-        done: Promise.resolve({
-          ok: true,
-          assistantMessage: { content: 'Agent response' },
-        }),
-      }),
-      listRuns: vi.fn().mockImplementation(() => {
-        callCount++;
-        // First call: running, second call: succeeded
-        if (callCount === 1) {
-          return Promise.resolve([{ id: 'run-1', status: 'running' }]);
-        }
-        return Promise.resolve([{ id: 'run-1', status: 'succeeded' }]);
-      }),
-      listMessages: vi.fn().mockResolvedValue([
-        { role: 'user', content: 'hello' },
-        { role: 'assistant', content: 'Agent response' },
-      ]),
+  function dispatching(done: Promise<unknown>) {
+    return makeSessionService({
+      dispatchAgent: vi
+        .fn()
+        .mockResolvedValue({ ok: true, sessionId: 'sess-abc', done }),
     });
+  }
 
-    const tool = makeTool({ sessionSvc: svc });
-    const result = await executeTool(tool, {
+  it('waits for the run and returns its response', async () => {
+    const svc = dispatching(
+      Promise.resolve({
+        ok: true,
+        assistantMessage: { content: 'Agent response' },
+        run: { metadata: null },
+      }),
+    );
+    const result = await executeTool(makeTool({ sessionSvc: svc }), {
       agentId: 'researcher',
       content: 'hello',
     });
-
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.content).toContain(
@@ -373,34 +363,38 @@ describe('agents_invoke_await tool', () => {
       );
       expect(result.content).toContain('Agent response');
     }
-    expect(callCount).toBe(2);
   });
 
-  // ── Agent failure handling ───────────────────────────────────────────────────
-
-  it('returns error when agent fails', async () => {
-    const svc = makeSessionService({
-      dispatchAgent: vi.fn().mockResolvedValue({
+  it('reports a run that stopped to wait for input', async () => {
+    const svc = dispatching(
+      Promise.resolve({
         ok: true,
-        sessionId: 'sess-abc',
-        done: Promise.resolve({
-          ok: true,
-          assistantMessage: { content: 'response' },
-        }),
+        assistantMessage: { content: 'Which one?' },
+        run: { metadata: { suspended: true } },
       }),
-      listRuns: vi
-        .fn()
-        .mockResolvedValue([
-          { id: 'run-1', status: 'failed', errorMessage: 'Agent crashed' },
-        ]),
-    });
-
-    const tool = makeTool({ sessionSvc: svc });
-    const result = await executeTool(tool, {
+    );
+    const result = await executeTool(makeTool({ sessionSvc: svc }), {
       agentId: 'researcher',
       content: 'hello',
     });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.content).toContain('stopped to wait for input');
+      expect(result.content).toContain('Which one?');
+    }
+  });
 
+  it('returns error when the run fails', async () => {
+    const svc = dispatching(
+      Promise.resolve({
+        ok: false,
+        error: { code: 'provider_error', message: 'Agent crashed' },
+      }),
+    );
+    const result = await executeTool(makeTool({ sessionSvc: svc }), {
+      agentId: 'researcher',
+      content: 'hello',
+    });
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain('failed');
@@ -408,54 +402,33 @@ describe('agents_invoke_await tool', () => {
     }
   });
 
-  // ── Timeout handling ─────────────────────────────────────────────────────────
-
-  it('returns timeout error when agent takes too long', async () => {
-    const svc = makeSessionService({
-      dispatchAgent: vi.fn().mockResolvedValue({
-        ok: true,
-        sessionId: 'sess-abc',
-        done: Promise.resolve({
-          ok: true,
-          assistantMessage: { content: 'response' },
-        }),
-      }),
-      listRuns: vi.fn().mockResolvedValue([{ id: 'run-1', status: 'running' }]),
+  it('returns a timeout error when the run takes too long', async () => {
+    const svc = dispatching(new Promise(() => {}));
+    const tool = createAgentsInvokeAndWaitTool({
+      ...makeDeps({ sessionSvc: svc }),
+      subAgentTimeoutMs: 20,
     });
-
-    const tool = makeTool({ sessionSvc: svc });
     const result = await executeTool(tool, {
       agentId: 'researcher',
       content: 'hello',
     });
-
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toContain('Timeout');
-      expect(result.error).toContain('30s');
+      expect(result.error).toContain('sess-abc');
     }
-  }, 35000); // 35 second timeout for this test
+  });
 
   // ── Cancellation (issue #376) ────────────────────────────────────────────────
 
   it('bails out immediately when ctx.signal is already aborted', async () => {
-    const svc = makeSessionService({
-      dispatchAgent: vi.fn().mockResolvedValue({
-        ok: true,
-        sessionId: 'sess-abc',
-        done: Promise.resolve({ ok: true }),
-      }),
-      listRuns: vi.fn().mockResolvedValue([{ id: 'run-1', status: 'running' }]),
-    });
-    const tool = makeTool({ sessionSvc: svc });
+    const svc = dispatching(new Promise(() => {}));
     const controller = new AbortController();
     controller.abort();
-
-    const result = await tool.execute(
+    const result = await makeTool({ sessionSvc: svc }).execute(
       { agentId: 'researcher', content: 'hello' },
       { agentId: 'test-agent', signal: controller.signal },
     );
-
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toMatch(/Cancelled by user while waiting/);
@@ -464,34 +437,21 @@ describe('agents_invoke_await tool', () => {
     expect(svc.dispatchAgent).toHaveBeenCalledTimes(1);
   });
 
-  it('wakes from the poll backoff and cancels when aborted mid-wait', async () => {
-    const svc = makeSessionService({
-      dispatchAgent: vi.fn().mockResolvedValue({
-        ok: true,
-        sessionId: 'sess-abc',
-        done: Promise.resolve({ ok: true }),
-      }),
-      listRuns: vi.fn().mockResolvedValue([{ id: 'run-1', status: 'running' }]),
-    });
-    const tool = makeTool({ sessionSvc: svc });
+  it('stops waiting as soon as the user cancels', async () => {
+    const svc = dispatching(new Promise(() => {}));
     const controller = new AbortController();
-    // Abort partway through the first 2s backoff interval.
     setTimeout(() => controller.abort(), 50);
-
     const start = Date.now();
-    const result = await tool.execute(
+    const result = await makeTool({ sessionSvc: svc }).execute(
       { agentId: 'researcher', content: 'hello' },
       { agentId: 'test-agent', signal: controller.signal },
     );
-    const elapsed = Date.now() - start;
-
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error).toMatch(/Cancelled by user while waiting/);
     }
-    // Must have woken well before the full 2s backoff interval elapsed.
-    expect(elapsed).toBeLessThan(1500);
-  }, 10000);
+    expect(Date.now() - start).toBeLessThan(1500);
+  });
 
   // ── dispatchAgent error propagation ─────────────────────────────────────────
 
