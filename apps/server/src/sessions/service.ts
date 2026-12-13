@@ -215,6 +215,11 @@ export function enabledBuiltinTools(
       // An agent that edits code can check it; the commands still need
       // approval like any shell command.
       ...(agentTools?.includes('code_edit') ? ['code_check'] : []),
+      // An agent that reads code gets the map, ranked search and the
+      // language server to follow it with.
+      ...(agentTools?.some((t) => t === 'code_search' || t === 'code_read')
+        ? ['code_map', 'code_find', 'code_nav']
+        : []),
       ...ALWAYS_ON_TOOLS,
       ...(hasSkills ? ['skill_read'] : []),
     ]),

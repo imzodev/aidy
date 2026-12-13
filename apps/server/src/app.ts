@@ -27,6 +27,7 @@ import {
   isEncryptedSecret,
 } from './mcp/secret-crypto';
 import { GitService } from './git/service.js';
+import { LspService } from './lsp/service.js';
 import {
   buildCredentialResolver,
   noopInvalidator,
@@ -360,6 +361,7 @@ export async function buildApp() {
   const execService = createExecService({ sandbox: env.AIDY_EXEC_SANDBOX });
   // The GitHub MCP server's token doubles as the push credential; an env
   // var wins over the pasted secret, as it does for MCP servers.
+  const lspService = new LspService();
   const gitService = new GitService(workspaceService, {
     getToken: () => {
       const fromEnv = process.env[GITHUB_TOKEN_SECRET];
@@ -450,6 +452,7 @@ export async function buildApp() {
     workspace: workspaceService,
     exec: execService,
     git: gitService,
+    lsp: lspService,
     codeChecks: codeCheckService,
     skills: { registry: skillRegistry },
     addons: {
@@ -1523,6 +1526,7 @@ export async function buildApp() {
   // Clean up on close
   app.addHook('onClose', async () => {
     memoryLearning?.stop();
+    await lspService.stopAll();
     await bootstrapAdmin?.stopAutoRenew();
     await backupJobs?.dispose();
     if (stuckSubtaskInterval) {

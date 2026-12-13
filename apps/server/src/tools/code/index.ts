@@ -4,11 +4,14 @@ import { createCodeReadTool } from './read';
 import { createCodeEditTool } from './edit';
 import { createCodeSearchTool } from './search';
 import { createCodeGlobTool } from './glob';
+import { createCodeFindTool, createCodeMapTool } from './map.js';
+import { CodeIndexService } from '../../code-index/service.js';
 
 export { createCodeReadTool } from './read';
 export { createCodeEditTool } from './edit';
 export { createCodeSearchTool } from './search';
 export { createCodeGlobTool } from './glob';
+export { createCodeFindTool, createCodeMapTool } from './map.js';
 
 /**
  * Returns the code-editing builtin tools.
@@ -29,5 +32,10 @@ export function createCodeTools(workspace: WorkspaceService): BuiltinTool[] {
     createCodeEditTool(workspace),
     createCodeSearchTool(workspace),
     createCodeGlobTool(workspace),
+    // One index per registry: code_map and code_find share parsed files.
+    ...((index) => [
+      createCodeMapTool(workspace, index),
+      createCodeFindTool(workspace, index),
+    ])(new CodeIndexService()),
   ];
 }
