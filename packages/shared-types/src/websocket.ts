@@ -207,9 +207,16 @@ export type SessionDeleteRequest = WSMessage<
  * Attachment metadata surfaced on session messages (bytes are fetched
  * separately via GET /api/attachments/:id/raw).
  */
+/** First page of a PDF drawn to an image, for the chat's document card. */
+export type PdfCover = {
+  /** PNG of page 1 as an object URL; the caller revokes it. */
+  imageUrl: string;
+  pageCount: number;
+};
+
 export type SessionMessageAttachment = {
   id: string;
-  kind: 'image' | 'audio' | 'video';
+  kind: 'image' | 'audio' | 'video' | 'document';
   source: 'user_upload' | 'tool_output';
   name?: string | null;
   mimeType: string;

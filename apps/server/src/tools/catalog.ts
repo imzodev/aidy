@@ -169,12 +169,12 @@ export const mediaShareMeta: ToolMeta = {
   name: 'media_share',
   category: 'Media',
   description:
-    'Share a media file (image, audio, or video) from the agent workspace in the chat, ' +
-    'so the user can see or play it inline. The file must already exist in the workspace — ' +
+    'Share a media file (image, audio, video or PDF) from the agent workspace in the chat, ' +
+    'so the user can see, play or open it inline (a PDF shows as a card with its first page). The file must already exist in the workspace — ' +
     'create it first with workspace_write, exec_run, or another tool. ' +
-    'Supported: png/jpg/jpeg/gif/webp images, wav/mp3/m4a/ogg/webm/flac/aac audio, mp4/webm/ogv video. ' +
+    'Supported: png/jpg/jpeg/gif/webp images, wav/mp3/m4a/ogg/webm/flac/aac audio, mp4/webm/ogv video, pdf documents. ' +
     'Use this whenever the user would benefit from viewing a generated chart, image, ' +
-    'audio clip, or video rather than reading a file path.',
+    'audio clip, video or document (a report, invoice, PDF export) rather than reading a file path.',
 };
 
 // ── Execution ─────────────────────────────────────────────────────────────────

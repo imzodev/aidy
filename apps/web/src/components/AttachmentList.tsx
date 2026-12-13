@@ -1,7 +1,7 @@
 /**
  * AttachmentList
  *
- * Renders a message's media attachments (image, audio, video). Bytes are
+ * Renders a message's media attachments (image, audio, video, PDF). Bytes are
  * served by the authenticated raw endpoint, so each item fetches through
  * the auth-aware wrapper and renders from an object URL (same pattern as
  * the workspace file preview) — a bare <img src="/api/..."> would miss
@@ -9,6 +9,7 @@
  */
 
 import {
+  createEffect,
   createSignal,
   onCleanup,
   onMount,
@@ -17,7 +18,9 @@ import {
   Switch,
   Match,
 } from 'solid-js';
-import { FileWarning, Music } from 'lucide-solid';
+import type { PdfCover } from '@aidyagent/shared-types';
+import { FileText, FileWarning, Music } from 'lucide-solid';
+import { renderPdfCover } from '../lib/pdf-cover';
 import {
   fetchAttachmentObjectUrl,
   type SessionMessageAttachment,
@@ -133,6 +136,82 @@ function VideoAttachment(props: {
   );
 }
 
+/**
+ * A PDF as a card: its first page, name and page count. Clicking opens it
+ * in the browser's own PDF viewer. If the page can't be drawn (damaged or
+ * encrypted file), the card falls back to an icon and still opens it.
+ */
+function DocumentAttachment(props: {
+  attachment: SessionMessageAttachment;
+  url?: string;
+}) {
+  const label = () => attachmentLabel(props.attachment);
+  const [cover, setCover] = createSignal<PdfCover>();
+  const [noCover, setNoCover] = createSignal(false);
+
+  createEffect(async () => {
+    const u = props.url;
+    if (!u || cover() || noCover()) return;
+    try {
+      setCover(await renderPdfCover(u));
+    } catch {
+      setNoCover(true);
+    }
+  });
+
+  onCleanup(() => {
+    const c = cover();
+    if (c) URL.revokeObjectURL(c.imageUrl);
+  });
+
+  const pages = () => {
+    const n = cover()?.pageCount;
+    return n ? `${n} page${n === 1 ? '' : 's'}` : 'PDF';
+  };
+
+  return (
+    <a
+      href={props.url}
+      target="_blank"
+      rel="noopener"
+      title={`Open ${label()}`}
+      aria-label={`Open ${label()}`}
+      class="block w-44 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-gray-400 dark:hover:border-gray-500 transition-colors"
+    >
+      <div class="h-56 overflow-hidden bg-gray-100 dark:bg-gray-700 flex items-start justify-center">
+        <Show
+          when={cover()}
+          fallback={
+            <Show
+              when={noCover()}
+              fallback={<div class="w-full h-full animate-pulse" />}
+            >
+              <FileText class="w-10 h-10 mt-20 text-text-tertiary" />
+            </Show>
+          }
+        >
+          {(c) => (
+            <img
+              src={c().imageUrl}
+              alt={`First page of ${label()}`}
+              class="w-full bg-white"
+            />
+          )}
+        </Show>
+      </div>
+      <div class="flex items-center gap-1.5 px-2 py-1.5 border-t border-gray-200 dark:border-gray-700">
+        <FileText class="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
+        <div class="min-w-0">
+          <div class="truncate text-xs font-medium text-text-primary">
+            {label()}
+          </div>
+          <div class="text-[11px] text-text-tertiary">{pages()}</div>
+        </div>
+      </div>
+    </a>
+  );
+}
+
 function AttachmentItem(props: { attachment: SessionMessageAttachment }) {
   const { url, failed } = useAttachmentUrl(props.attachment.id);
 
@@ -155,6 +234,9 @@ function AttachmentItem(props: { attachment: SessionMessageAttachment }) {
         </Match>
         <Match when={props.attachment.kind === 'video'}>
           <VideoAttachment attachment={props.attachment} url={url()} />
+        </Match>
+        <Match when={props.attachment.kind === 'document'}>
+          <DocumentAttachment attachment={props.attachment} url={url()} />
         </Match>
       </Switch>
     </Show>

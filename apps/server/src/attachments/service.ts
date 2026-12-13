@@ -48,6 +48,8 @@ const ALLOWED_MIME_TYPES: Record<AttachmentKind, readonly string[]> = {
   // Browser-playable formats only — the UI promise is that shared media
   // can be viewed or played inline.
   video: ['video/mp4', 'video/webm', 'video/ogg'],
+  // Shown as a cover card with the first page; opens in the browser's viewer.
+  document: ['application/pdf'],
 };
 
 /**
@@ -83,6 +85,7 @@ const MEDIA_TYPES: ReadonlyArray<
   ['video/mp4', 'mp4'],
   ['video/webm', 'webm'],
   ['video/ogg', 'ogv'],
+  ['application/pdf', 'pdf'],
 ];
 
 const MIME_BY_EXT: Record<string, string> = {};
@@ -105,6 +108,7 @@ export function kindForMimeType(mimeType: string): AttachmentKind | null {
   if (ALLOWED_MIME_TYPES.image.includes(mimeType)) return 'image';
   if (ALLOWED_MIME_TYPES.audio.includes(mimeType)) return 'audio';
   if (ALLOWED_MIME_TYPES.video.includes(mimeType)) return 'video';
+  if (ALLOWED_MIME_TYPES.document.includes(mimeType)) return 'document';
   return null;
 }
 

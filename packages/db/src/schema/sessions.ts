@@ -232,7 +232,7 @@ export type MessageAttachment = typeof messageAttachments.$inferSelect;
 export type NewMessageAttachment = typeof messageAttachments.$inferInsert;
 
 /** Attachment media kind */
-export type AttachmentKind = 'image' | 'audio' | 'video';
+export type AttachmentKind = 'image' | 'audio' | 'video' | 'document';
 /** How the attachment entered the system */
 export type AttachmentSource = 'user_upload' | 'tool_output';
 

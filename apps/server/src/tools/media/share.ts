@@ -26,8 +26,8 @@ export type MediaShareResult = {
 /**
  * media_share
  *
- * Shares an existing workspace media file (image, audio, or video) in the
- * chat so the user can see or play it inline. The tool validates the file
+ * Shares an existing workspace media file (image, audio, video or PDF) in
+ * the chat so the user can see, play or open it inline. The tool validates the file
  * (exists, is a file, is a supported media type, fits the size cap) and
  * returns a {@link MediaShareResult} payload; the session service then
  * registers the attachment on the tool result message.
@@ -106,7 +106,7 @@ export function createMediaShareTool(workspace: WorkspaceService): BuiltinTool {
           ok: false,
           error:
             `"${filePath}" is not a supported media file. ` +
-            'Supported: png/jpg/jpeg/gif/webp images, wav/mp3/m4a/ogg/webm/flac/aac audio, mp4/webm/ogv video.',
+            'Supported: png/jpg/jpeg/gif/webp images, wav/mp3/m4a/ogg/webm/flac/aac audio, mp4/webm/ogv video, pdf documents.',
         };
       }
 
