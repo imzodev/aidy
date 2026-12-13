@@ -1668,16 +1668,21 @@ export function McpsPage() {
                             <For
                               each={
                                 field.kind === 'env'
-                                  ? extractPlaceholderNames(field.value)
+                                  ? // Unset keys are pasted in the Awaiting configuration banner;
+                                    // here only set ones show, to replace them.
+                                    extractPlaceholderNames(field.value).filter(
+                                      (name) =>
+                                        !selected()!.missingSecrets.includes(
+                                          name,
+                                        ),
+                                    )
                                   : []
                               }
                             >
                               {(name) => (
                                 <ApiKeyField
                                   name={name}
-                                  configured={
-                                    !selected()!.missingSecrets.includes(name)
-                                  }
+                                  configured
                                   onSave={handleSetSecret}
                                 />
                               )}
@@ -1715,16 +1720,21 @@ export function McpsPage() {
                             <For
                               each={
                                 field.kind === 'env'
-                                  ? extractPlaceholderNames(field.value)
+                                  ? // Unset keys are pasted in the Awaiting configuration banner;
+                                    // here only set ones show, to replace them.
+                                    extractPlaceholderNames(field.value).filter(
+                                      (name) =>
+                                        !selected()!.missingSecrets.includes(
+                                          name,
+                                        ),
+                                    )
                                   : []
                               }
                             >
                               {(name) => (
                                 <ApiKeyField
                                   name={name}
-                                  configured={
-                                    !selected()!.missingSecrets.includes(name)
-                                  }
+                                  configured
                                   onSave={handleSetSecret}
                                 />
                               )}
