@@ -1,4 +1,11 @@
-import { createSignal, createEffect, Show, onCleanup, onMount } from 'solid-js';
+import {
+  createSignal,
+  createEffect,
+  createResource,
+  Show,
+  onCleanup,
+  onMount,
+} from 'solid-js';
 import {
   QueryClient,
   QueryClientProvider,
@@ -63,6 +70,8 @@ import {
   getUsageBySession,
   checkForUpdates,
   type AddonRecord,
+  listCheckpoints,
+  undoCheckpoint,
 } from './lib/api';
 import { ProviderOnboarding } from './components/onboarding/ProviderOnboarding';
 import type { ChoicesEvent } from '@aidyagent/shared-types';
@@ -599,6 +608,24 @@ function AppContent(props: AppContentProps) {
     return (
       !!data && !('error' in data) && data.id === sid && data.ephemeral === true
     );
+  };
+
+  // Replies that changed files, for the undo bar. Refetched when a chat
+  // opens and whenever a reply finishes (message count changes while idle).
+  const [checkpoints, { refetch: refetchCheckpoints }] = createResource(
+    () => {
+      const sid = selectedSessionId();
+      if (!sid || isStreaming() || isActiveSessionPrivate()) return false;
+      return { sid, count: messagesState.messages().length };
+    },
+    ({ sid }) => listCheckpoints(sid),
+  );
+  const handleUndoCheckpoint = async (runId: string, force: boolean) => {
+    const sid = selectedSessionId();
+    if (!sid) return { ok: false as const, error: 'No chat selected.' };
+    const result = await undoCheckpoint(sid, runId, force);
+    if (result.ok) await refetchCheckpoints();
+    return result;
   };
 
   // Drives the first-run onboarding gate. A fresh install has no provider
@@ -1586,6 +1613,8 @@ function AppContent(props: AppContentProps) {
                 isPrivate={isActiveSessionPrivate()}
                 agent={chatAgent()}
                 avatarMood={avatarMood()}
+                checkpoints={checkpoints()}
+                onUndoCheckpoint={handleUndoCheckpoint}
               />
               <Show when={currentChoices()}>
                 {(c) => {

@@ -19,6 +19,7 @@ export * from './choices.js';
 export * from './interactive-ui.js';
 export * from './tool-approval.js';
 export * from './git.js';
+export * from './checkpoints.js';
 export * from './code-checks.js';
 export * from './plan-mode.js';
 export * from './tool-audit.js';
