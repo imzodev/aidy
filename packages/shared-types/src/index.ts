@@ -37,3 +37,4 @@ export * from './run-trace.js';
 export * from './run-budget.js';
 export * from './run-resume.js';
 export * from './evals.js';
+export * from './exec-sandbox.js';
