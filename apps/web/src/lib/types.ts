@@ -143,6 +143,8 @@ export type Agent = {
   toolApproval?: import('@aidyagent/shared-types').AgentToolApproval;
   /** Limits after which the agent wraps up; absent = no limit. */
   runBudget?: import('@aidyagent/shared-types').AgentRunBudget;
+  /** Checks after code edits; absent = on for agents with code_edit. */
+  codeChecks?: import('@aidyagent/shared-types').AgentCodeChecks;
   tags?: string[];
   tools?: string[];
   skills?: string[];

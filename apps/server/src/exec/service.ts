@@ -45,6 +45,8 @@ export interface ExecRunOptions {
    * workspace). Defaults to `cwd`.
    */
   writableRoot?: string;
+  /** Overrides the service's timeout for this run (code checks run longer). */
+  timeoutMs?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -205,7 +207,7 @@ export class ExecService {
       const timer = setTimeout(() => {
         timedOut = true;
         child.kill('SIGKILL');
-      }, this.timeoutMs);
+      }, options?.timeoutMs ?? this.timeoutMs);
 
       // User cancel: SIGTERM, then SIGKILL after a 2s grace period (mirrors the
       // timeout escalation). We never skip SIGTERM, even on an explicit Stop.
