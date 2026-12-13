@@ -63,6 +63,7 @@ import type {
   CompactionSummaryMetadata,
   UiSpec,
   AppSpec,
+  RunResumeKind,
 } from '@aidyagent/shared-types';
 import {
   estimateCost,
@@ -1295,6 +1296,7 @@ export class SessionMessageService {
     agentId?: string;
     providerId?: string;
     modelId?: string;
+    resumable?: RunResumeKind;
   }): Promise<
     | { ok: true; assistantMessage: { content: string } }
     | { ok: false; error: { code: string; message: string } }
@@ -1311,6 +1313,8 @@ export class SessionMessageService {
     if (params.providerId !== undefined)
       streamingInput.providerId = params.providerId;
     if (params.modelId !== undefined) streamingInput.modelId = params.modelId;
+    if (params.resumable !== undefined)
+      streamingInput.resumable = params.resumable;
 
     const result = await this.submitMessageStreaming(streamingInput);
 
@@ -1597,11 +1601,18 @@ export class SessionMessageService {
       'default';
     const agentId = resolvedAgentId ?? 'default';
 
+    const runMetadata = {
+      ...(input.resumable !== undefined && {
+        resume: { kind: input.resumable, attended: input.attended === true },
+      }),
+      ...(input.resumeOf !== undefined && { resumeOf: input.resumeOf }),
+    };
     const run = await this.createRun({
       sessionId: input.sessionId,
       agentId,
       providerId,
       modelId,
+      ...(Object.keys(runMetadata).length > 0 && { metadata: runMetadata }),
     });
 
     // 4. Mark run as running

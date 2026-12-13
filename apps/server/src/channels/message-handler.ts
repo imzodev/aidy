@@ -228,6 +228,7 @@ export async function handleInboundChannelMessage(params: {
     role: 'user',
     content: text,
     agentId,
+    resumable: 'channel',
   });
 
   if (!result.ok) {
