@@ -248,6 +248,15 @@ export const codeGlobMeta: ToolMeta = {
     'Requires ripgrep on PATH (installed by setup scripts).',
 };
 
+export const codeNavMeta: ToolMeta = {
+  name: 'code_nav',
+  category: 'Code',
+  description:
+    'Follow code the way an editor does, through the language server: where a name is defined, everywhere it is used, its type and docs, or the type errors in a file. ' +
+    'Give the file, the line and the name on that line (columns are found for you). ' +
+    'TypeScript/JavaScript and Python work out of the box; Go and Rust when gopls / rust-analyzer are installed. The first call in a project can take a few seconds while it loads.',
+};
+
 // ── Git ───────────────────────────────────────────────────────────────────────
 
 export const gitCloneMeta: ToolMeta = {
@@ -1026,6 +1035,7 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   codeGlobMeta,
   codeMapMeta,
   codeFindMeta,
+  codeNavMeta,
   gitCloneMeta,
   gitInitMeta,
   gitStatusMeta,
