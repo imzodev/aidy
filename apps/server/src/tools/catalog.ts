@@ -370,6 +370,24 @@ export const updateUiMeta: ToolMeta = {
     'Use it to refresh a dashboard, status board or progress view without opening a new card.',
 };
 
+export const planProposeMeta: ToolMeta = {
+  name: 'plan_propose',
+  category: 'UI',
+  description:
+    'Plan mode only: propose your plan once you have explored enough. Shows the person a card with the steps; ' +
+    'they approve it (to run here or as a task) or ask for changes. Give each step a short key, a title, ' +
+    'an optional detail, and dependsOn with the keys of the steps that must finish first. ' +
+    'Steps with no dependency between them can run side by side.',
+};
+
+export const planUpdateStepMeta: ToolMeta = {
+  name: 'plan_update_step',
+  category: 'UI',
+  description:
+    'While running an approved plan in this chat: set a step to in_progress when you start it, and done ' +
+    '(or skipped) when it is finished. The checklist the person sees updates in place.',
+};
+
 export const renderAppMeta: ToolMeta = {
   name: 'render_app',
   category: 'UI',
@@ -937,6 +955,8 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   renderUiMeta,
   updateUiMeta,
   renderAppMeta,
+  planProposeMeta,
+  planUpdateStepMeta,
   memorySaveMeta,
   memorySearchMeta,
   memoryDeleteMeta,

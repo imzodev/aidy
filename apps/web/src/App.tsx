@@ -70,6 +70,7 @@ import {
   formatAppResponse,
   formatSaveAppRequest,
   formatUiResponse,
+  PLAN_UI_PREFIX,
 } from '@aidyagent/shared-types';
 import { ChoicesCard } from './components/ChoicesCard';
 import { UiCard } from './components/ui-tree/UiCard';
@@ -981,6 +982,7 @@ function AppContent(props: AppContentProps) {
         ...(thinkingPicker()?.value
           ? { reasoningEffort: thinkingPicker()?.value }
           : {}),
+        ...(planModes()[sessionId] ? { planMode: true } : {}),
         ...(attachmentIds?.length ? { attachmentIds } : {}),
       });
 
@@ -1001,6 +1003,19 @@ function AppContent(props: AppContentProps) {
   // Effective agentId - user selection takes precedence, then session, then fallback
   // Thinking effort chosen per conversation (undefined = agent default).
   // The in-memory map keeps a choice even when localStorage can't.
+  // Plan mode per conversation; on until a plan is approved or switched off.
+  const [planModes, setPlanModes] = createSignal<Record<string, boolean>>({});
+  const setPlanMode = (on: boolean) => {
+    const sessionId = selectedSessionId();
+    if (!sessionId) return;
+    setPlanModes((prev) => ({ ...prev, [sessionId]: on }));
+  };
+  const planModeToggle = () => {
+    const sessionId = selectedSessionId();
+    if (!sessionId || isActiveSessionPrivate()) return undefined;
+    const on = planModes()[sessionId] === true;
+    return { on, onToggle: () => setPlanMode(!on) };
+  };
   const [reasoningChoices, setReasoningChoices] = createSignal<
     Record<string, ReasoningEffort | 'auto'>
   >({});
@@ -1603,6 +1618,16 @@ function AppContent(props: AppContentProps) {
                               spec={ui()}
                               onRespond={(response) => {
                                 setCurrentChoices(null);
+                                // Approving a plan ends planning; "Keep
+                                // planning" leaves plan mode on.
+                                const choice = response.values?.['choice'];
+                                if (
+                                  ui().id.startsWith(PLAN_UI_PREFIX) &&
+                                  (choice === 'run_here' ||
+                                    choice === 'run_as_task')
+                                ) {
+                                  setPlanMode(false);
+                                }
                                 handleSubmit(
                                   formatUiResponse(ui(), response),
                                   selectedAgentId(),
@@ -1665,6 +1690,7 @@ function AppContent(props: AppContentProps) {
                 onInputReady={(focus) => setFocusChatInput(() => focus)}
                 attachmentsDisabled={isActiveSessionPrivate()}
                 thinking={thinkingPicker()}
+                planMode={planModeToggle()}
               />
               <Show when={submitError()}>
                 <div class="absolute bottom-20 left-1/2 transform -translate-x-1/2 bg-red-500 text-white px-4 py-2 rounded-lg shadow-lg">

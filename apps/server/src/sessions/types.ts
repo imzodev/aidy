@@ -33,6 +33,11 @@ export type SubmitMessageInput = {
    * a call that needs approval is refused instead of waiting for no one.
    */
   attended?: boolean;
+  /**
+   * The person switched on plan mode: only read-only tools run, and the agent
+   * ends by proposing a plan. Ignored unless `attended`.
+   */
+  planMode?: boolean;
   /** Set when the message wasn't written by the person in the chat. */
   origin?: MessageOrigin;
   /**
@@ -183,6 +188,8 @@ export type SessionMessageServiceOptions = {
   recordToolAudit?: (
     entry: import('@aidyagent/shared-types').ToolAuditInput,
   ) => void;
+  /** Runs an approved plan as a task ("Run as a task" on the plan card). */
+  getTaskService?: () => import('../tasks/service').TaskService | undefined;
   /** Attachment storage for image/audio chat media (requires DB) */
   attachments?: import('../attachments/service').AttachmentService;
   /**

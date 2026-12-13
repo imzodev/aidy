@@ -31,6 +31,7 @@ import { createAgentTools } from './agents';
 import type { AgentToolsDeps } from './agents';
 import { createWebTools } from './web';
 import { createSessionTools } from './sessions';
+import { createPlanTools } from './plan/index.js';
 import { createMemoryTools } from './memory';
 import type { MemoryToolDeps } from './memory';
 import { presentChoicesTool } from './present-choices';
@@ -159,6 +160,10 @@ export function createBuiltinToolRegistry(
 
   if (deps.sessions) {
     for (const tool of createSessionTools(deps.sessions)) {
+      registry.register(tool);
+    }
+    const { getSessionService } = deps.sessions;
+    for (const tool of createPlanTools(() => getSessionService().plans)) {
       registry.register(tool);
     }
   }

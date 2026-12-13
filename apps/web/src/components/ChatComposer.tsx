@@ -2,7 +2,11 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { ArrowUp, ListPlus, Paperclip, X, Music } from 'lucide-solid';
 import { AgentPicker } from './AgentPicker';
 import { ThinkingPicker } from './ThinkingPicker';
-import type { ThinkingPickerProps } from '@aidyagent/shared-types';
+import { PlanModeToggle } from './PlanModeToggle';
+import type {
+  PlanModeToggleProps,
+  ThinkingPickerProps,
+} from '@aidyagent/shared-types';
 import type { Agent } from '../lib/api';
 
 type ChatComposerProps = {
@@ -35,6 +39,8 @@ type ChatComposerProps = {
    * no known thinking control, which hides the picker.
    */
   thinking?: Omit<ThinkingPickerProps, 'variant' | 'disabled'> | undefined;
+  /** Plan mode switch; absent hides it. */
+  planMode?: Omit<PlanModeToggleProps, 'variant' | 'disabled'> | undefined;
 };
 
 /** Mime prefixes accepted as chat attachments. */
@@ -293,6 +299,12 @@ export function ChatComposer(props: ChatComposerProps) {
               )}
             </Show>
 
+            <Show when={props.planMode}>
+              {(plan) => (
+                <PlanModeToggle {...plan()} disabled={inputDisabled()} />
+              )}
+            </Show>
+
             {attachButton('w-9 h-9')}
 
             <div class="flex-1 min-w-0">
@@ -340,6 +352,15 @@ export function ChatComposer(props: ChatComposerProps) {
             {(thinking) => (
               <ThinkingPicker
                 {...thinking()}
+                variant="icon"
+                disabled={inputDisabled()}
+              />
+            )}
+          </Show>
+          <Show when={props.planMode}>
+            {(plan) => (
+              <PlanModeToggle
+                {...plan()}
                 variant="icon"
                 disabled={inputDisabled()}
               />

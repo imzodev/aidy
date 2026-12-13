@@ -533,6 +533,7 @@ export class SessionHandler {
         ...(resolvedAgentId != null && { agentId: resolvedAgentId }),
         ...(resolvedProviderId != null && { providerId: resolvedProviderId }),
         ...(resolvedModelId != null && { modelId: resolvedModelId }),
+        ...(request.payload.planMode === true && { planMode: true }),
         ...(request.payload.reasoningEffort && {
           reasoningEffort: request.payload.reasoningEffort,
         }),
@@ -729,6 +730,7 @@ export class SessionHandler {
         runId,
         ...(providerId != null && { providerId }),
         ...(modelId != null && { modelId }),
+        ...(request.payload.planMode === true && { planMode: true }),
         ...(request.payload.reasoningEffort && {
           reasoningEffort: request.payload.reasoningEffort,
         }),
