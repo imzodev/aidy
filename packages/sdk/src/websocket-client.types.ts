@@ -191,6 +191,8 @@ export type MessageOptions = {
   modelId?: string;
   /** Thinking effort for this message; absent = the agent's default. */
   reasoningEffort?: import('@aidyagent/shared-types').ReasoningEffort;
+  /** Plan mode: read-only tools only, ending in a proposed plan. */
+  planMode?: boolean;
   /** Ids of previously-uploaded attachments to link to this message */
   attachmentIds?: string[];
   metadata?: Record<string, unknown>;

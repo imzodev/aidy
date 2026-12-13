@@ -1,6 +1,13 @@
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
-import { X } from 'lucide-solid';
+import {
+  Circle,
+  CircleCheck,
+  CircleMinus,
+  LoaderCircle,
+  X,
+} from 'lucide-solid';
 import type {
+  PlanAction,
   UiCardProps,
   UiCell,
   UiField,
@@ -165,6 +172,140 @@ export function UiCard(props: UiCardProps) {
                 </div>
               </Show>
             </div>
+          );
+        }}
+      </Match>
+      <Match when={node.type === 'plan' && node}>
+        {(n) => {
+          const p = n() as Extract<UiNode, { type: 'plan' }>;
+          const numberOf = (key: string) =>
+            p.steps.findIndex((s) => s.key === key) + 1;
+          const choose = (choice: PlanAction) =>
+            respond('submit', { values: { choice } });
+          return (
+            <div class="flex flex-col gap-3">
+              <Show when={p.summary}>
+                <p class="text-sm text-text-primary whitespace-pre-wrap">
+                  {p.summary}
+                </p>
+              </Show>
+              <ol class="flex flex-col gap-2">
+                <For each={p.steps}>
+                  {(step, i) => (
+                    <li class="flex gap-2 text-sm">
+                      <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800 text-xs font-medium text-text-secondary">
+                        {i() + 1}
+                      </span>
+                      <div class="min-w-0">
+                        <p class="text-text-primary">{step.title}</p>
+                        <Show when={step.detail}>
+                          <p class="text-xs text-text-muted whitespace-pre-wrap">
+                            {step.detail}
+                          </p>
+                        </Show>
+                        <Show when={step.after?.length}>
+                          <p class="text-xs text-text-muted">
+                            After{' '}
+                            {(step.after ?? [])
+                              .map(numberOf)
+                              .filter((x) => x > 0)
+                              .join(', ')}
+                          </p>
+                        </Show>
+                      </div>
+                    </li>
+                  )}
+                </For>
+              </ol>
+              <Show when={!disabled()}>
+                <textarea
+                  rows={2}
+                  class={inputClass}
+                  placeholder="What should change? (for Keep planning)"
+                  value={comment()}
+                  onInput={(e) => setComment(e.currentTarget.value)}
+                />
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    class={primaryBtn}
+                    onClick={() => choose('run_here')}
+                  >
+                    Run here
+                  </button>
+                  <button
+                    type="button"
+                    class={quietBtn}
+                    onClick={() => choose('run_as_task')}
+                  >
+                    Run as a task
+                  </button>
+                  <button
+                    type="button"
+                    class={quietBtn}
+                    onClick={() => choose('revise')}
+                  >
+                    Keep planning
+                  </button>
+                </div>
+              </Show>
+            </div>
+          );
+        }}
+      </Match>
+      <Match when={node.type === 'checklist' && node}>
+        {(n) => {
+          const c = n() as Extract<UiNode, { type: 'checklist' }>;
+          return (
+            <ul class="flex flex-col gap-1.5">
+              <For each={c.items}>
+                {(item) => (
+                  <li class="flex items-center gap-2 text-sm">
+                    <Switch>
+                      <Match when={item.status === 'done'}>
+                        <CircleCheck
+                          size={16}
+                          class="shrink-0 text-green-600"
+                          aria-label="Done"
+                        />
+                      </Match>
+                      <Match when={item.status === 'in_progress'}>
+                        <LoaderCircle
+                          size={16}
+                          class="shrink-0 animate-spin text-primary"
+                          aria-label="In progress"
+                        />
+                      </Match>
+                      <Match when={item.status === 'skipped'}>
+                        <CircleMinus
+                          size={16}
+                          class="shrink-0 text-text-muted"
+                          aria-label="Skipped"
+                        />
+                      </Match>
+                      <Match when={item.status === 'pending'}>
+                        <Circle
+                          size={16}
+                          class="shrink-0 text-text-muted"
+                          aria-label="Not started"
+                        />
+                      </Match>
+                    </Switch>
+                    <span
+                      class={
+                        item.status === 'skipped'
+                          ? 'text-text-muted line-through'
+                          : item.status === 'done'
+                            ? 'text-text-secondary'
+                            : 'text-text-primary'
+                      }
+                    >
+                      {item.label}
+                    </span>
+                  </li>
+                )}
+              </For>
+            </ul>
           );
         }}
       </Match>

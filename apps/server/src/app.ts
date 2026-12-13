@@ -497,6 +497,8 @@ export async function buildApp() {
     ...(ownerMemoriesRepo
       ? { listOwnerMemories: () => ownerMemoriesRepo.listOwner() }
       : {}),
+    // Built later, once the DB is up; read when a plan is sent to a task.
+    getTaskService: () => taskService,
     ...(dbAdapter
       ? {
           recordRunSpan: (span) => {

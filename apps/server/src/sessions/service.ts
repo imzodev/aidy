@@ -22,6 +22,11 @@ import {
   checkRunBudget,
   parseFallbackModel,
   parseToolApprovalResponse,
+  parsePlanResponse,
+  type PlanPhase,
+  type PlanRunSetup,
+  type PlanTaskStart,
+  type ProposedPlan,
   resolveToolApproval,
   runBudgetNotice,
   type AgentToolApproval,
@@ -139,6 +144,17 @@ import type {
   FinishReason,
 } from '../types';
 import type { RunEventEmitter } from '../dispatch/events';
+import {
+  PLAN_MODE_PROMPT,
+  PLAN_MODE_REFUSAL,
+  SessionPlans,
+  applyPlanPhase,
+  buildRunningPlanPrompt,
+  buildTaskPlanPrompt,
+  isPlanModeTool,
+  planToWorkflowGraph,
+  resolvePlanPhase,
+} from './plan-mode.js';
 
 /**
  * Builtin tools that write outside the current session's own (already-
@@ -309,6 +325,11 @@ export class SessionMessageService {
   private readonly inflightTools = new Map<string, AbortController>();
   /** Approvals the person has given (or been asked for) for risky tool calls. */
   private readonly approvalGrants = new ApprovalGrants();
+  /** The latest plan of each chat (plan mode). Read by the plan tools. */
+  readonly plans = new SessionPlans();
+  private readonly getTaskService:
+    | (() => import('../tasks/service').TaskService | undefined)
+    | undefined;
   private readonly recordToolAudit:
     | ((entry: ToolAuditInput) => void)
     | undefined;
@@ -336,6 +357,7 @@ export class SessionMessageService {
     this.listOwnerMemories = options.listOwnerMemories;
     this.recordRunSpan = options.recordRunSpan;
     this.recordToolAudit = options.recordToolAudit;
+    this.getTaskService = options.getTaskService;
     this.modelPricing = options.modelPricing;
     this.maxToolRounds = options.maxToolRounds ?? 25;
     this.maxToolOutputChars = options.maxToolOutputChars ?? 24_000;
@@ -1691,9 +1713,12 @@ export class SessionMessageService {
 
     // 5. Build request from session history + new message. Messages already
     // folded into a compaction summary are replaced by that summary.
+    const allRows = await this.listMessages(input.sessionId);
+    const planSetup = await this.preparePlanRun(input, agentId, allRows);
+    const planPhase = planSetup.phase;
     const { messages: history, summary: priorSummary } = applyLatestSummary<
       SessionMessageRecord | SessionMessage
-    >(await this.listMessages(input.sessionId));
+    >(allRows);
     const historyMessages: Message[] = [];
     for (const m of history) {
       const msgRole = (m as { role: string }).role;
@@ -1841,16 +1866,23 @@ export class SessionMessageService {
     const nativeToolDefs = this.buildNativeToolDefinitions(
       agentId,
       input.sessionId,
+      planPhase,
     );
     // With many MCP tools, send only the ones this session has already used
-    // and let the model load others on demand through tool_search.
-    const deferMcpTools = mcpTools.length > this.deferMcpToolsAbove;
+    // and let the model load others on demand through tool_search. While
+    // planning only the few read-only browser tools are offered, all at
+    // once, so tool_search can't load anything else.
+    const deferMcpTools =
+      planPhase !== 'planning' && mcpTools.length > this.deferMcpToolsAbove;
     const loadedMcpTools = deferMcpTools
       ? loadedToolNamesFromHistory(history)
       : undefined;
-    const initialMcpTools = loadedMcpTools
-      ? mcpTools.filter((t) => loadedMcpTools.has(t.name))
-      : mcpTools;
+    const initialMcpTools =
+      planPhase === 'planning'
+        ? mcpTools.filter((t) => isPlanModeTool(t.name))
+        : loadedMcpTools
+          ? mcpTools.filter((t) => loadedMcpTools.has(t.name))
+          : mcpTools;
     // All tool definitions sent to the model (MCP + builtin, merged). Tools
     // loaded by tool_search are appended mid-run.
     const allTools: ToolDefinition[] = [
@@ -1935,7 +1967,12 @@ export class SessionMessageService {
       systemPrompt +
       (deferMcpTools ? buildDeferredToolsBlock(mcpTools) : '') +
       (conversationSummary ? buildSummaryBlock(conversationSummary) : '');
-    const dynamicContext = buildDynamicContextBlock(promptContext).trim();
+    const dynamicContext = [
+      buildDynamicContextBlock(promptContext).trim(),
+      planSetup.prompt ?? '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
     const messages: Message[] = [
       ...(stablePrompt
         ? [{ role: 'system' as const, content: stablePrompt }]
@@ -2385,6 +2422,19 @@ export class SessionMessageService {
             // registered as attachments on the tool result message below.
             let persistedImages: PersistedImage[] = [];
 
+            // Backstop: only read-only tools are offered while planning, but
+            // a model can still name another one.
+            if (planPhase === 'planning' && !isPlanModeTool(tc.name)) {
+              return {
+                interrupt: undefined,
+                toolContent: PLAN_MODE_REFUSAL as string | undefined,
+                toolIsError: true,
+                absolutePathFromTool,
+                mediaShareFromTool,
+                persistedImages,
+              };
+            }
+
             if (deferMcpTools && tc.name === TOOL_SEARCH_NAME) {
               const maxResults = Number(tc.arguments['max_results']);
               const found = searchTools(
@@ -2417,10 +2467,13 @@ export class SessionMessageService {
             // outside this session's own (ephemeral) history (backstop; these
             // are already withheld from the model's tool definitions above).
             const currentAgent = this.agents?.getAgent(agentId);
-            const realBuiltinTool = enabledBuiltinTools(
-              currentAgent?.tools,
-              this.isEphemeral(input.sessionId),
-              (currentAgent?.skills?.length ?? 0) > 0,
+            const realBuiltinTool = applyPlanPhase(
+              enabledBuiltinTools(
+                currentAgent?.tools,
+                this.isEphemeral(input.sessionId),
+                (currentAgent?.skills?.length ?? 0) > 0,
+              ),
+              planPhase,
             ).includes(tc.name)
               ? this.builtinTools?.get(tc.name)
               : undefined;
@@ -2576,6 +2629,11 @@ export class SessionMessageService {
                                 _type: 'INTERRUPT_UI',
                                 status: 'awaiting_user_input',
                                 ui: interruptUi,
+                                // plan_propose: lets the chat's plan be
+                                // rebuilt from history after a restart.
+                                ...(parsed.plan !== undefined && {
+                                  plan: parsed.plan,
+                                }),
                               }
                             : {
                                 _type: 'INTERRUPT_CHOICES',
@@ -3235,18 +3293,120 @@ export class SessionMessageService {
   private buildNativeToolDefinitions(
     agentId: string,
     sessionId: string,
+    planPhase?: PlanPhase,
   ): ToolDefinition[] {
     if (!this.builtinTools || !this.agents) return [];
     const agent = this.agents.getAgent(agentId);
     // Reminders and reaching the owner are part of every agent, like
     // remembering what was said; they don't need to be picked per agent.
     return this.builtinTools.getDefinitions(
-      enabledBuiltinTools(
-        agent?.tools,
-        this.isEphemeral(sessionId),
-        (agent?.skills?.length ?? 0) > 0,
+      applyPlanPhase(
+        enabledBuiltinTools(
+          agent?.tools,
+          this.isEphemeral(sessionId),
+          (agent?.skills?.length ?? 0) > 0,
+        ),
+        planPhase,
       ),
     );
+  }
+
+  /**
+   * Works out plan mode for an attended chat run: applies the person's
+   * answer to a plan card (run here, run as a task, keep planning) and
+   * returns the run's phase and the standing prompt that goes with it.
+   * Only a genuine message from the person can approve a plan; the model
+   * cannot write one.
+   */
+  private async preparePlanRun(
+    input: SubmitMessageInput,
+    agentId: string,
+    rows: readonly (SessionMessageRecord | SessionMessage)[],
+  ): Promise<PlanRunSetup> {
+    if (input.attended !== true) return {};
+    const { sessionId } = input;
+    this.plans.hydrate(
+      sessionId,
+      rows.map((r) => ({ role: r.role, content: r.content })),
+    );
+    const plan = this.plans.get(sessionId);
+    const answer =
+      input.role === 'user' && input.origin === undefined
+        ? parsePlanResponse(input.content)
+        : undefined;
+    if (answer && plan?.id === answer.planId && plan.state === 'proposed') {
+      if (answer.action === 'revise') {
+        return { phase: 'planning', prompt: PLAN_MODE_PROMPT };
+      }
+      if (answer.action === 'run_here') {
+        const running: ProposedPlan = { ...plan, state: 'running_here' };
+        this.plans.set(sessionId, running);
+        return { phase: 'running', prompt: buildRunningPlanPrompt(running) };
+      }
+      const started = await this.startPlanTask(sessionId, plan, agentId);
+      if (!started.ok) {
+        this.logger?.warn(
+          { sessionId, planId: plan.id, error: started.error },
+          'Could not run the approved plan as a task',
+        );
+        return {
+          prompt: `[PLAN_TASK_FAILED]\nThe plan could not be started as a task: ${started.error}\nTell the person, and offer to run it here instead.\n[/PLAN_TASK_FAILED]`,
+        };
+      }
+      const sent: ProposedPlan = {
+        ...plan,
+        state: 'running_as_task',
+        taskId: started.taskId,
+      };
+      this.plans.set(sessionId, sent);
+      return { prompt: buildTaskPlanPrompt(sent) };
+    }
+    const phase = resolvePlanPhase(input.planMode === true, plan);
+    if (phase === 'planning') return { phase, prompt: PLAN_MODE_PROMPT };
+    if (phase === 'running' && plan) {
+      return { phase, prompt: buildRunningPlanPrompt(plan) };
+    }
+    return {};
+  }
+
+  /** Creates a task whose steps are the plan's, then starts it. */
+  private async startPlanTask(
+    sessionId: string,
+    plan: ProposedPlan,
+    agentId: string,
+  ): Promise<PlanTaskStart> {
+    // A private chat must not leave anything behind, a task included.
+    if (this.isEphemeral(sessionId)) {
+      return { ok: false, error: 'a private chat cannot start tasks' };
+    }
+    const tasks = this.getTaskService?.();
+    if (!tasks) return { ok: false, error: 'tasks are not available' };
+    const created = await tasks.createTask({
+      title: plan.title,
+      description: plan.summary || plan.title,
+      planningEnabled: true,
+      // The graph comes from the approved plan, not the AI planner.
+      skipAutoPlan: true,
+      agents: [{ agentId, role: 'primary' }],
+    });
+    if (!created.ok) return { ok: false, error: created.error.message };
+    const taskId = created.data.id;
+    const graph = await tasks.setWorkflowGraph(
+      taskId,
+      planToWorkflowGraph(plan, agentId),
+    );
+    if (!graph.ok) {
+      await tasks.deleteTask(taskId);
+      return { ok: false, error: graph.error.message };
+    }
+    const run = await tasks.executeTask(taskId);
+    if (!run.ok) {
+      return {
+        ok: false,
+        error: `the task was created (${taskId}) but did not start: ${run.error.message}`,
+      };
+    }
+    return { ok: true, taskId };
   }
 
   /**

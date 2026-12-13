@@ -247,6 +247,8 @@ export type SubmitMessageInput = {
   modelId?: string;
   /** Thinking effort for this message; absent = the agent's default. */
   reasoningEffort?: import('@aidyagent/shared-types').ReasoningEffort;
+  /** Plan mode: the agent only reads, then proposes a plan. */
+  planMode?: boolean;
   /** Ids of previously-uploaded attachments to link to this message */
   attachmentIds?: string[];
 };

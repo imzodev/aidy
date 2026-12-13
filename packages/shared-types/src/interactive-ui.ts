@@ -53,7 +53,26 @@ export type UiNode =
       kind: 'bar' | 'line';
       points: { label: string; value: number }[];
     }
+  | {
+      type: 'plan';
+      summary?: string;
+      steps: UiPlanStep[];
+    }
+  | { type: 'checklist'; items: UiChecklistItem[] }
   | { type: 'stack'; children: UiNode[] };
+
+export type UiPlanStep = {
+  key: string;
+  title: string;
+  detail?: string;
+  /** Keys of the steps that come first. */
+  after?: string[];
+};
+
+export type UiChecklistItem = {
+  label: string;
+  status: 'pending' | 'in_progress' | 'done' | 'skipped';
+};
 
 export type UiSpec = {
   id: string;
@@ -132,6 +151,33 @@ const nodeSchema: z.ZodType<UiNode> = z.lazy(() =>
         .array(z.object({ label: z.string().max(60), value: z.number() }))
         .min(1)
         .max(UI_LIMITS.maxPoints),
+    }),
+    z.object({
+      type: z.literal('plan'),
+      summary: text.optional(),
+      steps: z
+        .array(
+          z.object({
+            key: z.string().max(40),
+            title: z.string().max(120),
+            detail: z.string().max(1000).optional(),
+            after: z.array(z.string().max(40)).max(20).optional(),
+          }),
+        )
+        .min(1)
+        .max(20),
+    }),
+    z.object({
+      type: z.literal('checklist'),
+      items: z
+        .array(
+          z.object({
+            label: z.string().max(120),
+            status: z.enum(['pending', 'in_progress', 'done', 'skipped']),
+          }),
+        )
+        .min(1)
+        .max(20),
     }),
     z.object({
       type: z.literal('stack'),
