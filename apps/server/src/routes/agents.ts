@@ -6,6 +6,7 @@ import {
   AGENT_ATTENDED_APPROVAL_VALUES,
   AGENT_UNATTENDED_APPROVAL_VALUES,
   type AgentRunBudget,
+  type AgentCodeChecks,
   type AgentToolApproval,
 } from '@aidyagent/shared-types';
 import type {
@@ -428,6 +429,45 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
     const result = agentRegistry.updateAgentToolApproval(
       agentId,
       setting && Object.keys(setting).length > 0 ? setting : undefined,
+    );
+    if (!result) {
+      reply.code(404);
+      return { error: 'Agent not found', agentId };
+    }
+    return result;
+  });
+
+  /**
+   * PATCH /agents/:agentId/code-checks
+   * Whether the agent's changes are checked automatically before it
+   * finishes, and whether that includes tests. Body: { auto?: boolean | null,
+   * tests?: boolean | null } (null = default). Commands set in the agent's
+   * config file are kept.
+   */
+  app.patch('/agents/:agentId/code-checks', async (request, reply) => {
+    const { agentId } = request.params as { agentId: string };
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const current = agentRegistry.getAgent(agentId);
+    if (!current) {
+      reply.code(404);
+      return { error: 'Agent not found', agentId };
+    }
+    const next: AgentCodeChecks = { ...current.codeChecks };
+    for (const key of ['auto', 'tests'] as const) {
+      const value = body[key];
+      if (value === undefined) continue;
+      if (value === null) {
+        delete next[key];
+      } else if (typeof value === 'boolean') {
+        next[key] = value;
+      } else {
+        reply.code(400);
+        return { error: `Invalid request: ${key} must be a boolean or null` };
+      }
+    }
+    const result = agentRegistry.updateAgentCodeChecks(
+      agentId,
+      Object.keys(next).length > 0 ? next : undefined,
     );
     if (!result) {
       reply.code(404);

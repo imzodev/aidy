@@ -228,6 +228,15 @@ export const codeSearchMeta: ToolMeta = {
     'Requires ripgrep on PATH (installed by setup scripts).',
 };
 
+export const codeCheckMeta: ToolMeta = {
+  name: 'code_check',
+  category: 'Code',
+  description:
+    "Run the project's typecheck and lint (and tests with include) after editing code, in the sandbox, and get the errors back as file:line lines. " +
+    'Commands are detected from package.json, tsconfig, pyproject, Cargo.toml or go.mod, or set on the agent. ' +
+    'Run it before you say you are done, and fix what it reports.',
+};
+
 export const codeGlobMeta: ToolMeta = {
   name: 'code_glob',
   category: 'Code',
@@ -1006,6 +1015,7 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   gitBranchMeta,
   gitCommitMeta,
   gitPushMeta,
+  codeCheckMeta,
   execRunMeta,
   skillCreateMeta,
   skillUpdateMeta,

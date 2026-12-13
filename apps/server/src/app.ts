@@ -118,6 +118,7 @@ import { BootstrapAdminManager } from './bootstrap-admin';
 import { AuthMiddleware } from './websocket/middleware/auth';
 import { createWorkspaceService } from './workspace';
 import { createExecService } from './exec/service';
+import { CodeCheckService } from './code-checks/service.js';
 import { createBuiltinToolRegistry } from './tools';
 import { toolRoutes } from './routes/tools';
 import { createSkillRegistry } from './skills';
@@ -434,10 +435,17 @@ export async function buildApp() {
     );
   };
 
+  const codeCheckService = new CodeCheckService(
+    execService,
+    workspaceService,
+    (agentId) => agentRegistry.getAgent(agentId)?.codeChecks,
+  );
+
   const builtinToolRegistry = createBuiltinToolRegistry({
     workspace: workspaceService,
     exec: execService,
     git: gitService,
+    codeChecks: codeCheckService,
     skills: { registry: skillRegistry },
     addons: {
       addonsDir: path.join(env.AIDY_HOME, 'addons'),
@@ -525,6 +533,7 @@ export async function buildApp() {
       : {}),
     // Built later, once the DB is up; read when a plan is sent to a task.
     getTaskService: () => taskService,
+    codeChecks: codeCheckService,
     ...(dbAdapter
       ? {
           recordRunSpan: (span) => {

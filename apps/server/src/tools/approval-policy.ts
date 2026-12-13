@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BROWSER_APPROVAL_WINDOW_MS,
+  CHECKS_APPROVAL_WINDOW_MS,
   TOOL_APPROVAL_TTL_MS,
   TOOL_APPROVAL_UI_PREFIX,
   type ToolApprovalClass,
@@ -43,6 +44,8 @@ const BROWSER_PER_CALL = new Set([
  */
 export function classifyToolCall(toolName: string): ToolApprovalClass {
   if (NATIVE_ASK.has(toolName)) return { mode: 'ask', scope: 'call' };
+  // Linters and test runners execute the repo's own code.
+  if (toolName === 'code_check') return { mode: 'ask', scope: 'checks' };
   const bare = toolName.includes('::') ? toolName.split('::')[1]! : toolName;
   if (BROWSER_PER_CALL.has(bare)) return { mode: 'ask', scope: 'call' };
   if (BROWSER_INTERACT.has(bare)) return { mode: 'ask', scope: 'browser' };
@@ -77,6 +80,17 @@ export function describeToolCall(
   if (toolName === 'exec_run') {
     return `Run a shell command: ${clip(str('command') ?? stableArgsKey(args), 300)}`;
   }
+  if (toolName === 'code_check') {
+    // The gate passes the resolved commands as `checks` (see codeChecksKey).
+    const list = (str('checks') ?? '')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [cwd, command] = line.split('\u0000');
+        return cwd && cwd !== '.' ? `${command} (in ${cwd})` : command;
+      });
+    return `Run code checks: ${clip(list.join(', ') || 'none', 300)}`;
+  }
   if (toolName === 'workspace_delete') {
     return `Delete from the workspace: ${clip(str('path') ?? stableArgsKey(args), 200)}`;
   }
@@ -104,7 +118,9 @@ export function buildApprovalSpec(
   const scopeNote =
     grant.scope === 'browser'
       ? ' Approving lets the agent interact with pages in the browser for about 10 minutes.'
-      : '';
+      : grant.scope === 'checks'
+        ? " These run the project's own scripts in the sandbox. Approving covers the same commands for the rest of this chat."
+        : '';
   return {
     id: `${TOOL_APPROVAL_UI_PREFIX}${grant.id}`,
     title: `Allow: ${clip(what, 90)}`,
@@ -166,6 +182,10 @@ export class ApprovalGrants {
       return grant;
     }
     grant.approved = true;
+    if (grant.scope === 'checks') {
+      // Covers the same commands for the rest of the chat.
+      grant.expiresAt = this.now() + CHECKS_APPROVAL_WINDOW_MS;
+    }
     if (grant.scope === 'browser') {
       this.browserUntil.set(sessionId, this.now() + BROWSER_APPROVAL_WINDOW_MS);
       this.grants.delete(grantId);
@@ -185,6 +205,19 @@ export class ApprovalGrants {
       return (this.browserUntil.get(sessionId) ?? 0) > this.now();
     }
     const key = stableArgsKey(args);
+    if (scope === 'checks') {
+      for (const g of this.grants.values()) {
+        if (
+          g.sessionId === sessionId &&
+          g.approved &&
+          g.scope === 'checks' &&
+          g.argsKey === key
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
     for (const [id, g] of this.grants) {
       if (
         g.sessionId === sessionId &&
