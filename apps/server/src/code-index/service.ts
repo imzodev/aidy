@@ -1,11 +1,11 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   CODE_INDEX_LIMITS,
   type CodeFindHit,
   type IndexedFile,
 } from '@aidyagent/shared-types';
-import { runRipgrep } from '../tools/code/ripgrep.js';
+import { RipgrepNotFoundError, runRipgrep } from '../tools/code/ripgrep.js';
 import {
   chunkFile,
   extractSymbols,
@@ -24,13 +24,14 @@ const EXCLUDES = [
   '!*.min.*',
 ];
 
-/** Lists, reads and parses source files under a folder, reusing unchanged ones. */
-export class CodeIndexService {
-  private readonly cache = new Map<string, Map<string, IndexedFile>>();
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next']);
 
-  async index(
-    root: string,
-  ): Promise<{ files: IndexedFile[]; truncated: boolean }> {
+/**
+ * Files under root, relative with forward slashes. ripgrep honours
+ * .gitignore; without it, a plain walk skips the usual build folders.
+ */
+async function listFiles(root: string): Promise<string[]> {
+  try {
     const listed = await runRipgrep(
       [
         '--files',
@@ -45,11 +46,40 @@ export class CodeIndexService {
         `ripgrep error: ${listed.stderr.trim() || 'unknown error'}`,
       );
     }
-    const all = listed.stdout
+    return listed.stdout
       .split('\n')
       .map((l) => l.trim().replace(/\\/g, '/'))
-      .filter((l) => l && isIndexable(l))
-      .sort();
+      .filter(Boolean);
+  } catch (err) {
+    if (!(err instanceof RipgrepNotFoundError)) throw err;
+  }
+  const out: string[] = [];
+  // Bounded so a huge tree can't stall the walk; past it the index is cut anyway.
+  const cap = CODE_INDEX_LIMITS.maxFiles * 4;
+  const walk = async (dir: string, rel: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      if (out.length >= cap) return;
+      const path = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!SKIP_DIRS.has(e.name)) await walk(join(dir, e.name), path);
+      } else if (e.isFile() && !e.name.includes('.min.')) {
+        out.push(path);
+      }
+    }
+  };
+  await walk(root, '');
+  return out;
+}
+
+/** Lists, reads and parses source files under a folder, reusing unchanged ones. */
+export class CodeIndexService {
+  private readonly cache = new Map<string, Map<string, IndexedFile>>();
+
+  async index(
+    root: string,
+  ): Promise<{ files: IndexedFile[]; truncated: boolean }> {
+    const all = (await listFiles(root)).filter(isIndexable).sort();
     const truncated = all.length > CODE_INDEX_LIMITS.maxFiles;
     const paths = all.slice(0, CODE_INDEX_LIMITS.maxFiles);
 
