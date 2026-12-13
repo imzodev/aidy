@@ -121,3 +121,45 @@ describe('resolveToolApproval', () => {
     expect(resolveToolApproval({ unattended: 'deny' }, true)).toBe('ask');
   });
 });
+
+describe('code check approvals', () => {
+  const key = ['app\u0000pnpm run lint', 'app\u0000pnpm run typecheck'].join(
+    '\n',
+  );
+
+  it('asks once per set of commands, for the rest of the chat', () => {
+    expect(classifyToolCall('code_check')).toEqual({
+      mode: 'ask',
+      scope: 'checks',
+    });
+    let t = 0;
+    const g = new ApprovalGrants(() => t);
+    const args = { checks: key };
+    expect(g.consume('s1', 'code_check', args, 'checks')).toBe(false);
+    const grant = g.request('s1', 'a1', 'code_check', args, 'checks');
+    g.resolve('s1', grant.id, true);
+    t = 60 * 60 * 1000;
+    expect(g.consume('s1', 'code_check', args, 'checks')).toBe(true);
+    expect(g.consume('s1', 'code_check', args, 'checks')).toBe(true);
+    expect(g.consume('s2', 'code_check', args, 'checks')).toBe(false);
+    expect(
+      g.consume('s1', 'code_check', { checks: `${key}\n.\u0000rm` }, 'checks'),
+    ).toBe(false);
+  });
+
+  it('names the commands on the card', () => {
+    const g = new ApprovalGrants();
+    const grant = g.request(
+      's1',
+      'a1',
+      'code_check',
+      { checks: key },
+      'checks',
+    );
+    const spec = buildApprovalSpec(grant, 'code_check', { checks: key });
+    expect(spec.title).toContain(
+      'Run code checks: pnpm run lint (in app), pnpm run typecheck (in app)',
+    );
+    expect(parseUiSpec(spec).ok).toBe(true);
+  });
+});

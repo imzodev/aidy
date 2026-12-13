@@ -437,6 +437,32 @@ export async function updateAgentFallbackModels(
 }
 
 /**
+ * Whether an agent's code changes are checked before it finishes, and
+ * whether tests are included. null restores the default.
+ */
+export async function updateAgentCodeChecks(
+  agentId: string,
+  setting: { auto?: boolean | null; tests?: boolean | null },
+): Promise<Agent> {
+  const response = await apiFetch(
+    `${API_BASE}/api/agents/${agentId}/code-checks`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(setting),
+    },
+  );
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(
+      (err as { error?: string }).error ??
+        `Failed to update code checks: ${response.statusText}`,
+    );
+  }
+  return response.json();
+}
+
+/**
  * Set the limits after which an agent stops using tools and wraps up with a
  * summary. null clears a limit.
  */

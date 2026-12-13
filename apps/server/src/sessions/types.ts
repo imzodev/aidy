@@ -190,6 +190,8 @@ export type SessionMessageServiceOptions = {
   ) => void;
   /** Runs an approved plan as a task ("Run as a task" on the plan card). */
   getTaskService?: () => import('../tasks/service').TaskService | undefined;
+  /** Project checks: code_check approvals and the automatic check. */
+  codeChecks?: import('../code-checks/service').CodeCheckService;
   /** Attachment storage for image/audio chat media (requires DB) */
   attachments?: import('../attachments/service').AttachmentService;
   /**

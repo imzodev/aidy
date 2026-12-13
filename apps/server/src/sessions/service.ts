@@ -22,6 +22,7 @@ import {
   checkRunBudget,
   parseFallbackModel,
   parseToolApprovalResponse,
+  MAX_AUTO_CHECK_ROUNDS,
   parsePlanResponse,
   type PlanPhase,
   type PlanRunSetup,
@@ -155,6 +156,16 @@ import {
   planToWorkflowGraph,
   resolvePlanPhase,
 } from './plan-mode.js';
+import {
+  CODE_CHECK_TOOL,
+  type CodeCheckService,
+} from '../code-checks/service.js';
+import { codeChecksKey } from '../code-checks/detect.js';
+import { formatCodeCheckReport } from '../code-checks/run.js';
+import {
+  CHECKS_NEEDED_NOTICE,
+  checksFailedNotice,
+} from '../code-checks/notices.js';
 
 /**
  * Builtin tools that write outside the current session's own (already-
@@ -200,6 +211,9 @@ export function enabledBuiltinTools(
       ...(agentTools?.includes('agents_invoke_await')
         ? ['agents_parallel']
         : []),
+      // An agent that edits code can check it; the commands still need
+      // approval like any shell command.
+      ...(agentTools?.includes('code_edit') ? ['code_check'] : []),
       ...ALWAYS_ON_TOOLS,
       ...(hasSkills ? ['skill_read'] : []),
     ]),
@@ -325,6 +339,8 @@ export class SessionMessageService {
   private readonly inflightTools = new Map<string, AbortController>();
   /** Approvals the person has given (or been asked for) for risky tool calls. */
   private readonly approvalGrants = new ApprovalGrants();
+  /** Project checks (code_check) and which chats changed code since. */
+  private readonly codeChecks: CodeCheckService | undefined;
   /** The latest plan of each chat (plan mode). Read by the plan tools. */
   readonly plans = new SessionPlans();
   private readonly getTaskService:
@@ -357,6 +373,7 @@ export class SessionMessageService {
     this.listOwnerMemories = options.listOwnerMemories;
     this.recordRunSpan = options.recordRunSpan;
     this.recordToolAudit = options.recordToolAudit;
+    this.codeChecks = options.codeChecks;
     this.getTaskService = options.getTaskService;
     this.modelPricing = options.modelPricing;
     this.maxToolRounds = options.maxToolRounds ?? 25;
@@ -2056,6 +2073,10 @@ export class SessionMessageService {
         isReadOnly: (name) => this.isReadOnlyTool(name),
       });
       let budgetExceeded: RunBudgetExceeded | undefined;
+      // Automatic code checks this run, and whether the agent was already
+      // asked to check its changes itself.
+      let autoCheckRounds = 0;
+      let checkNudged = false;
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (!budgetExceeded && allTools.length > 0) {
           budgetExceeded = checkRunBudget(agent?.runBudget, {
@@ -2534,6 +2555,15 @@ export class SessionMessageService {
                 .finally(() => {
                   if (cancelKey) this.inflightTools.delete(cancelKey);
                 });
+
+              // Only the real tool counts: an approval stand-in changed nothing.
+              if (builtinResult.ok && builtinTool === realBuiltinTool) {
+                this.codeChecks?.recordToolCall(
+                  input.sessionId,
+                  tc.name,
+                  tc.arguments,
+                );
+              }
 
               // Tool settled — back to thinking until the next tool runs (#378).
               activityPhase = 'thinking';
@@ -3090,7 +3120,123 @@ export class SessionMessageService {
           continue;
         }
 
-        // No tool calls — we're done
+        // No tool calls: the agent is done, unless it changed code it never
+        // checked. Then the harness checks it and hands back what failed.
+        if (
+          offerTools &&
+          !hasError &&
+          !runController.signal.aborted &&
+          this.codeChecks?.hasUncheckedChanges(input.sessionId) === true &&
+          autoCheckRounds < MAX_AUTO_CHECK_ROUNDS &&
+          planPhase !== 'planning' &&
+          (agent?.codeChecks?.auto ??
+            applyPlanPhase(
+              enabledBuiltinTools(
+                agent?.tools,
+                this.isEphemeral(input.sessionId),
+              ),
+              planPhase,
+            ).includes('code_edit'))
+        ) {
+          const checks = this.codeChecks;
+          const commands = checks.resolve(agentId, input.sessionId, {
+            include: agent?.codeChecks?.tests
+              ? ['typecheck', 'lint', 'test']
+              : ['typecheck', 'lint'],
+          });
+          const clearance =
+            commands.length === 0
+              ? 'deny'
+              : this.codeCheckClearance(
+                  input.sessionId,
+                  agent?.toolApproval,
+                  input.attended === true,
+                  codeChecksKey(commands),
+                );
+          const recordTurn = async (callId: string) => {
+            // The finishing text plus a code_check call, so the history
+            // stays well-formed and the transcript shows the check.
+            const call = { id: callId, name: CODE_CHECK_TOOL, arguments: {} };
+            await this.appendMessage({
+              sessionId: input.sessionId,
+              runId: run.id,
+              role: 'assistant',
+              content: accumulatedContent,
+              metadata: {
+                toolCalls: [{ ...call, arguments: '{}' }],
+                autoCheck: true,
+              },
+            });
+            loopMessages.push({
+              role: 'assistant',
+              content: accumulatedContent,
+              toolCalls: [{ ...call, arguments: '{}' }],
+            } as Message);
+            onStreamEvent({ type: 'tool_call', toolCall: call });
+          };
+          if (clearance === 'run') {
+            autoCheckRounds++;
+            const startedAt = new Date();
+            const results = await checks.run(
+              agentId,
+              input.sessionId,
+              commands,
+              runController.signal,
+            );
+            this.recordRunSpan?.({
+              runId: run.id,
+              sessionId: input.sessionId,
+              agentId,
+              kind: 'tool',
+              name: CODE_CHECK_TOOL,
+              startedAt: startedAt.toISOString(),
+              durationMs: Date.now() - startedAt.getTime(),
+              status: results.every((r) => r.ok) ? 'ok' : 'error',
+              round: round + 1,
+            });
+            if (results.some((r) => !r.ok)) {
+              const callId = `auto_check_${run.id}_${autoCheckRounds}`;
+              const report = formatCodeCheckReport(results);
+              await recordTurn(callId);
+              await this.appendMessage({
+                sessionId: input.sessionId,
+                runId: run.id,
+                role: 'tool',
+                content: report,
+                toolCallId: callId,
+                metadata: { toolName: CODE_CHECK_TOOL, isError: true },
+              });
+              loopMessages.push(
+                {
+                  role: 'tool',
+                  content: report,
+                  toolCallId: callId,
+                  isError: true,
+                } as Message,
+                {
+                  role: 'system',
+                  content: checksFailedNotice(
+                    autoCheckRounds >= MAX_AUTO_CHECK_ROUNDS,
+                  ),
+                },
+              );
+              continue;
+            }
+          } else if (clearance === 'ask' && !checkNudged) {
+            checkNudged = true;
+            await this.appendMessage({
+              sessionId: input.sessionId,
+              runId: run.id,
+              role: 'assistant',
+              content: accumulatedContent,
+            });
+            loopMessages.push(
+              { role: 'assistant', content: accumulatedContent },
+              { role: 'system', content: CHECKS_NEEDED_NOTICE },
+            );
+            continue;
+          }
+        }
         break;
       }
 
@@ -3420,6 +3566,30 @@ export class SessionMessageService {
    * or an earlier approval covers it (used up here). Unattended runs default
    * to allow so existing automations keep working; nobody can answer a card.
    */
+  /**
+   * Whether the harness may run these check commands itself: `run` when the
+   * agent's setting allows it or the person already approved them, `ask`
+   * when approval is needed, `deny` for unattended runs set to deny.
+   */
+  private codeCheckClearance(
+    sessionId: string,
+    approvalSetting: AgentToolApproval | undefined,
+    attended: boolean,
+    key: string,
+  ): 'run' | 'ask' | 'deny' {
+    const decision = resolveToolApproval(approvalSetting, attended);
+    if (decision === 'allow') return 'run';
+    if (decision === 'deny') return 'deny';
+    return this.approvalGrants.consume(
+      sessionId,
+      CODE_CHECK_TOOL,
+      { checks: key },
+      'checks',
+    )
+      ? 'run'
+      : 'ask';
+  }
+
   private gateToolCall(
     sessionId: string,
     agentId: string,
@@ -3431,13 +3601,21 @@ export class SessionMessageService {
     if (!callable) return undefined;
     const policy = classifyToolCall(tc.name);
     if (policy.mode === 'allow') return undefined;
+    // A code check is approved for the commands it would run, not for the
+    // model's arguments: the same commands then run without asking again.
+    let gateArgs = tc.arguments;
+    if (tc.name === CODE_CHECK_TOOL && this.codeChecks) {
+      const key = this.codeChecks.approvalKey(agentId, sessionId, tc.arguments);
+      if (!key) return undefined;
+      gateArgs = { checks: key };
+    }
     const audit = (event: ToolAuditInput['event']) =>
       this.recordToolAudit?.({
         sessionId,
         agentId,
         toolName: tc.name,
         event,
-        args: redactToolArgs(tc.name, tc.arguments),
+        args: redactToolArgs(tc.name, gateArgs),
       });
     const decision = resolveToolApproval(approvalSetting, !unattended);
     if (decision === 'allow') {
@@ -3458,12 +3636,7 @@ export class SessionMessageService {
       }));
     }
     if (
-      this.approvalGrants.consume(
-        sessionId,
-        tc.name,
-        tc.arguments,
-        policy.scope,
-      )
+      this.approvalGrants.consume(sessionId, tc.name, gateArgs, policy.scope)
     ) {
       audit('ran_with_approval');
       return undefined;
@@ -3472,11 +3645,11 @@ export class SessionMessageService {
       sessionId,
       agentId,
       tc.name,
-      tc.arguments,
+      gateArgs,
       policy.scope,
     );
     audit('approval_requested');
-    const ui = buildApprovalSpec(grant, tc.name, tc.arguments);
+    const ui = buildApprovalSpec(grant, tc.name, gateArgs);
     return standIn(async () => ({
       ok: true as const,
       content: JSON.stringify({ _type: 'INTERRUPT_UI', ui }),

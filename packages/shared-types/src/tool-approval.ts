@@ -16,6 +16,12 @@ export const TOOL_APPROVAL_TTL_MS = 15 * 60 * 1000;
 /** How long approving page interaction in the browser covers the session. */
 export const BROWSER_APPROVAL_WINDOW_MS = 10 * 60 * 1000;
 
+/**
+ * How long approving a set of code check commands lasts: in practice the
+ * rest of the chat. Approvals live in memory, so a restart asks again.
+ */
+export const CHECKS_APPROVAL_WINDOW_MS = 12 * 60 * 60 * 1000;
+
 /** What happens to a risky call when a person is in the chat. */
 export const AGENT_ATTENDED_APPROVAL_VALUES = ['ask', 'allow'] as const;
 /** What happens to a risky call when nobody can answer (pulses, tasks…). */
@@ -45,8 +51,10 @@ export function resolveToolApproval(
  * What approving covers:
  * - `call`: this exact call (tool + arguments), once.
  * - `browser`: page interaction (click, type, fill…) for a short window.
+ * - `checks`: the same code check commands, for the rest of the chat. A
+ *   different set of commands asks again.
  */
-export type ToolApprovalScope = 'call' | 'browser';
+export type ToolApprovalScope = 'call' | 'browser' | 'checks';
 
 export type ToolApprovalClass =
   | { mode: 'allow' }
