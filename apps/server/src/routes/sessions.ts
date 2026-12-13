@@ -5,6 +5,7 @@ import type { AuthMiddleware } from '../websocket/middleware/auth';
 import { requireAuth } from '../middleware/require-auth';
 import { MAX_ATTACHMENT_IDS_PER_MESSAGE } from '../attachments/service';
 import { REASONING_EFFORT_VALUES } from '@aidyagent/shared-types';
+import type { CheckpointService } from '../checkpoints/service.js';
 
 const createSessionSchema = z.object({
   title: z.string().min(1),
@@ -51,13 +52,15 @@ const submitMessageSchema = z
 export type SessionRoutesOptions = {
   sessionService: SessionMessageService;
   authMiddleware: AuthMiddleware;
+  /** File copies kept before agents' edits, for undo. */
+  checkpoints?: CheckpointService;
 };
 
 export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (
   app,
   options,
 ) => {
-  const { sessionService, authMiddleware } = options;
+  const { sessionService, authMiddleware, checkpoints } = options;
 
   app.addHook(
     'preHandler',
@@ -320,6 +323,52 @@ export const sessionRoutes: FastifyPluginAsync<SessionRoutesOptions> = async (
     const runs = await sessionService.listRuns(sessionId);
     return { items: runs };
   });
+
+  /**
+   * GET /sessions/:sessionId/checkpoints
+   * Replies in this chat that changed files through the agent's file tools,
+   * with the files, so each can be undone.
+   */
+  app.get('/sessions/:sessionId/checkpoints', async (request, reply) => {
+    const { sessionId } = request.params as { sessionId: string };
+    if (!(await sessionService.getSession(sessionId))) {
+      reply.code(404);
+      return { error: 'Session not found', sessionId };
+    }
+    return { items: checkpoints ? await checkpoints.list(sessionId) : [] };
+  });
+
+  /**
+   * POST /sessions/:sessionId/checkpoints/:runId/undo
+   * Puts the files a reply changed back as they were. Body: { force?: true }
+   * to overwrite files changed again since; without it those come back as
+   * 409 { conflicts }.
+   */
+  app.post<{ Params: { sessionId: string; runId: string } }>(
+    '/sessions/:sessionId/checkpoints/:runId/undo',
+    {
+      preHandler: requireAuth({
+        authMiddleware,
+        requiredScope: 'sessions.write',
+      }),
+    },
+    async (request, reply) => {
+      const { sessionId, runId } = request.params;
+      if (!checkpoints || !(await sessionService.getSession(sessionId))) {
+        reply.code(404);
+        return { error: 'Session not found', sessionId };
+      }
+      const force =
+        (request.body as { force?: unknown } | undefined)?.force === true;
+      const result = await checkpoints.undo(sessionId, runId, force);
+      if (result.ok) return result;
+      reply.code(result.conflicts ? 409 : 400);
+      return {
+        error: result.error ?? 'Some files changed since this reply.',
+        ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+      };
+    },
+  );
 
   /**
    * DELETE /sessions/:sessionId

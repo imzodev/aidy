@@ -161,6 +161,7 @@ import {
   type CodeCheckService,
 } from '../code-checks/service.js';
 import { codeChecksKey } from '../code-checks/detect.js';
+import type { CheckpointService } from '../checkpoints/service.js';
 import { formatCodeCheckReport } from '../code-checks/run.js';
 import {
   CHECKS_NEEDED_NOTICE,
@@ -345,6 +346,7 @@ export class SessionMessageService {
   private readonly approvalGrants = new ApprovalGrants();
   /** Project checks (code_check) and which chats changed code since. */
   private readonly codeChecks: CodeCheckService | undefined;
+  private readonly checkpoints: CheckpointService | undefined;
   /** The latest plan of each chat (plan mode). Read by the plan tools. */
   readonly plans = new SessionPlans();
   private readonly getTaskService:
@@ -378,6 +380,7 @@ export class SessionMessageService {
     this.recordRunSpan = options.recordRunSpan;
     this.recordToolAudit = options.recordToolAudit;
     this.codeChecks = options.codeChecks;
+    this.checkpoints = options.checkpoints;
     this.getTaskService = options.getTaskService;
     this.modelPricing = options.modelPricing;
     this.maxToolRounds = options.maxToolRounds ?? 25;
@@ -914,6 +917,7 @@ export class SessionMessageService {
       return false;
     }
 
+    await this.checkpoints?.deleteSession(id).catch(() => undefined);
     if (this.sessionsRepo && !this.isEphemeral(id)) {
       const result = await this.sessionsRepo.delete(id);
       return result !== null;
@@ -1991,6 +1995,9 @@ export class SessionMessageService {
     const dynamicContext = [
       buildDynamicContextBlock(promptContext).trim(),
       planSetup.prompt ?? '',
+      (await this.checkpoints
+        ?.takeUndoNotice(input.sessionId)
+        .catch(() => undefined)) ?? '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -2539,6 +2546,26 @@ export class SessionMessageService {
               activityToolName = tc.name;
               lastActivityAt = Date.now();
 
+              // Keep a copy of files this call changes, so the reply can be
+              // undone. Never blocks the tool.
+              const checkpointed = builtinTool === realBuiltinTool;
+              if (checkpointed) {
+                await this.checkpoints
+                  ?.beforeTool(
+                    agentId,
+                    input.sessionId,
+                    run.id,
+                    tc.name,
+                    tc.arguments,
+                  )
+                  .catch((e: unknown) =>
+                    this.logger?.warn(
+                      { err: e, tool: tc.name },
+                      'Checkpoint capture failed',
+                    ),
+                  );
+              }
+
               const builtinResult = await builtinTool
                 .execute(tc.arguments, {
                   agentId,
@@ -2559,6 +2586,23 @@ export class SessionMessageService {
                 .finally(() => {
                   if (cancelKey) this.inflightTools.delete(cancelKey);
                 });
+
+              if (checkpointed) {
+                await this.checkpoints
+                  ?.afterTool(
+                    agentId,
+                    input.sessionId,
+                    run.id,
+                    tc.name,
+                    tc.arguments,
+                  )
+                  .catch((e: unknown) =>
+                    this.logger?.warn(
+                      { err: e, tool: tc.name },
+                      'Checkpoint update failed',
+                    ),
+                  );
+              }
 
               // Only the real tool counts: an approval stand-in changed nothing.
               if (builtinResult.ok && builtinTool === realBuiltinTool) {
