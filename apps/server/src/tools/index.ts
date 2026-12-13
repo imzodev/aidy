@@ -25,6 +25,9 @@ import { createWorkspaceTools } from './workspace';
 import { createMediaTools } from './media';
 import { createCodeTools } from './code';
 import { createExecTools } from './exec';
+import { createGitTools } from './git/index.js';
+import type { GitService } from '../git/service.js';
+import { createCodeCheckTool } from './code/check.js';
 import { createSkillTools } from './skills';
 import { createAddonTools } from './addons';
 import { createAgentTools } from './agents';
@@ -76,6 +79,9 @@ export { createWorkflowTools } from './workflows';
 export type BuiltinToolRegistryDeps = {
   workspace: WorkspaceService;
   exec?: ExecService;
+  git?: GitService;
+  /** Project checks for code_check (needs exec). */
+  codeChecks?: import('../code-checks/service.js').CodeCheckService;
   skills?: { registry: SkillRegistry };
   addons?: AddonToolDeps;
   agents?: AgentToolsDeps;
@@ -132,6 +138,13 @@ export function createBuiltinToolRegistry(
     for (const tool of createExecTools(deps.exec, deps.workspace)) {
       registry.register(tool);
     }
+  }
+
+  if (deps.git) {
+    for (const tool of createGitTools(deps.git)) registry.register(tool);
+  }
+  if (deps.codeChecks) {
+    registry.register(createCodeCheckTool(deps.codeChecks));
   }
 
   if (deps.skills) {

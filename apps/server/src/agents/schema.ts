@@ -8,6 +8,8 @@ import {
   AGENT_ATTENDED_APPROVAL_VALUES,
   AGENT_UNATTENDED_APPROVAL_VALUES,
   REASONING_EFFORT_VALUES,
+  CODE_CHECK_KINDS,
+  type AgentCodeChecks,
   type AgentIdentity,
   type AgentToolApproval,
   type AgentRunBudget,
@@ -187,6 +189,24 @@ export const AgentSchema = z.object({
       maxSeconds: z.number().int().positive().optional(),
     })
     .optional(),
+  // Typecheck/lint/test after editing code (code_check and the automatic
+  // check before finishing). Commands, when set, replace detection.
+  codeChecks: z
+    .object({
+      auto: z.boolean().optional(),
+      tests: z.boolean().optional(),
+      commands: z
+        .array(
+          z.object({
+            kind: z.enum(CODE_CHECK_KINDS),
+            command: z.string().min(1),
+            cwd: z.string().optional(),
+          }),
+        )
+        .max(10)
+        .optional(),
+    })
+    .optional(),
   description: z.string().optional(),
 
   // MCP server references - tools from external MCP server processes
@@ -240,6 +260,7 @@ export type AgentSummary = {
   fallbackModels?: string[] | undefined;
   toolApproval?: AgentToolApproval | undefined;
   runBudget?: AgentRunBudget | undefined;
+  codeChecks?: AgentCodeChecks | undefined;
   workspace?: WorkspaceConfig | undefined;
   identity?: AgentIdentity | undefined;
 };
@@ -313,6 +334,7 @@ export function toAgentSummary(agent: Agent): AgentSummary {
     fallbackModels: agent.fallbackModels,
     toolApproval: agent.toolApproval,
     runBudget: agent.runBudget,
+    codeChecks: agent.codeChecks,
     workspace: agent.workspace,
     identity: agent.identity,
   };

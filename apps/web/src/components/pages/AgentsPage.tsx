@@ -35,6 +35,7 @@ import {
   updateAgentTools,
   updateAgentReasoningEffort,
   updateAgentToolApproval,
+  updateAgentCodeChecks,
   updateAgentRunBudget,
   updateAgentModel,
   updateAgentFallbackModels,
@@ -556,6 +557,23 @@ export function AgentsPage(props: AgentsPageProps) {
     }
   };
 
+  const [checksError, setChecksError] = createSignal<string | null>(null);
+  const handleCodeChecksChange = async (key: 'auto' | 'tests', on: boolean) => {
+    const agent = selectedAgent();
+    if (!agent) return;
+    setChecksError(null);
+    try {
+      await updateAgentCodeChecks(agent.id, { [key]: on });
+      const response = await listAgents();
+      setAgents(response.items);
+      queryClient.setQueryData(['agents'], response);
+    } catch (err) {
+      setChecksError(
+        err instanceof Error ? err.message : "Couldn't save code checks",
+      );
+    }
+  };
+
   const budgetMinutes = (budget: Agent['runBudget']): number | '' =>
     budget?.maxSeconds !== undefined ? Math.round(budget.maxSeconds / 60) : '';
   const [budgetError, setBudgetError] = createSignal<string | null>(null);
@@ -1044,6 +1062,49 @@ export function AgentsPage(props: AgentsPageProps) {
                   </Show>
                 </div>
 
+                {/* Typecheck/lint (and tests) after code edits, before finishing */}
+                <Show when={selectedAgent()!.tools?.includes('code_edit')}>
+                  <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                    <label
+                      class="flex items-center gap-2"
+                      title="Before finishing, the agent runs the project's typecheck and lint on code it changed and fixes what fails (up to 2 rounds)."
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedAgent()!.codeChecks?.auto ?? true}
+                        onChange={(e) =>
+                          void handleCodeChecksChange(
+                            'auto',
+                            e.currentTarget.checked,
+                          )
+                        }
+                      />
+                      <span class="font-medium">
+                        Check code before finishing
+                      </span>
+                    </label>
+                    <label class="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedAgent()!.codeChecks?.tests ?? false}
+                        disabled={selectedAgent()!.codeChecks?.auto === false}
+                        onChange={(e) =>
+                          void handleCodeChecksChange(
+                            'tests',
+                            e.currentTarget.checked,
+                          )
+                        }
+                      />
+                      <span>Include tests</span>
+                    </label>
+                    <Show when={checksError()}>
+                      <span class="text-red-600 dark:text-red-400">
+                        {checksError()}
+                      </span>
+                    </Show>
+                  </div>
+                </Show>
+
                 {/* Per-run limits: past them the agent wraps up with a summary */}
                 <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
                   <div class="flex items-center gap-2">
@@ -1453,6 +1514,7 @@ export function AgentsPage(props: AgentsPageProps) {
                       'Workspace',
                       'Media',
                       'Code',
+                      'Git',
                       'Execution',
                       'Skills',
                       'Pulses',

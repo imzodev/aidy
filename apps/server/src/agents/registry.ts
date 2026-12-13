@@ -11,6 +11,7 @@ import {
 } from './schema';
 import type { CreateAgentInput } from '../types';
 import type {
+  AgentCodeChecks,
   AgentIdentity,
   AgentRunBudget,
   AgentToolApproval,
@@ -405,6 +406,31 @@ export class AgentRegistry {
       if (idx !== -1) {
         if (toolApproval) agents[idx]!['toolApproval'] = toolApproval;
         else delete agents[idx]!['toolApproval'];
+      }
+    });
+    return toAgentSummary(updated);
+  }
+
+  /**
+   * Set or clear (undefined) the agent's code check settings, in memory and
+   * on disk.
+   */
+  updateAgentCodeChecks(
+    agentId: string,
+    codeChecks: AgentCodeChecks | undefined,
+  ): AgentSummary | undefined {
+    this.ensureLoaded();
+    const agent = this.agents.get(agentId);
+    if (!agent) return undefined;
+
+    const { codeChecks: _previous, ...rest } = agent;
+    const updated: Agent = codeChecks ? { ...rest, codeChecks } : rest;
+    this.agents.set(agentId, updated);
+    this.persistConfig((agents) => {
+      const idx = agents.findIndex((a) => a['id'] === agentId);
+      if (idx !== -1) {
+        if (codeChecks) agents[idx]!['codeChecks'] = codeChecks;
+        else delete agents[idx]!['codeChecks'];
       }
     });
     return toAgentSummary(updated);

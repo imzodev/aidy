@@ -21,7 +21,12 @@ import {
   registerHttpLogger,
   toPinoStyleLogger,
 } from './lib/logger';
-import { ensureEncryptionKey } from './mcp/secret-crypto';
+import {
+  decryptSecret,
+  ensureEncryptionKey,
+  isEncryptedSecret,
+} from './mcp/secret-crypto';
+import { GitService } from './git/service.js';
 import {
   buildCredentialResolver,
   noopInvalidator,
@@ -105,6 +110,7 @@ import {
 import { createAppConfigService } from './config/service';
 import { websocketGatewayPlugin, type WebSocketGateway } from './websocket';
 import {
+  GITHUB_TOKEN_SECRET,
   WORKFLOW_UPDATED_EVENT,
   type WorkflowUpdatedPayload,
 } from '@aidyagent/shared-types';
@@ -112,6 +118,7 @@ import { BootstrapAdminManager } from './bootstrap-admin';
 import { AuthMiddleware } from './websocket/middleware/auth';
 import { createWorkspaceService } from './workspace';
 import { createExecService } from './exec/service';
+import { CodeCheckService } from './code-checks/service.js';
 import { createBuiltinToolRegistry } from './tools';
 import { toolRoutes } from './routes/tools';
 import { createSkillRegistry } from './skills';
@@ -350,6 +357,25 @@ export async function buildApp() {
   });
 
   const execService = createExecService({ sandbox: env.AIDY_EXEC_SANDBOX });
+  // The GitHub MCP server's token doubles as the push credential; an env
+  // var wins over the pasted secret, as it does for MCP servers.
+  const gitService = new GitService(workspaceService, {
+    getToken: () => {
+      const fromEnv = process.env[GITHUB_TOKEN_SECRET];
+      if (fromEnv) return fromEnv;
+      const stored = configService.getMcpSecrets()[GITHUB_TOKEN_SECRET];
+      if (!stored) return undefined;
+      return isEncryptedSecret(stored) ? decryptSecret(stored) : stored;
+    },
+    getAuthor: (agentId) => {
+      const git = configService.getConfig().git;
+      return {
+        name:
+          git?.authorName ?? agentRegistry.getAgent(agentId)?.name ?? 'Aidy',
+        email: git?.authorEmail ?? `${agentId}@agents.aidy.invalid`,
+      };
+    },
+  });
   // Detect at boot so the sandbox status is logged once, not on the first
   // command an agent runs.
   execService.getSandboxKind();
@@ -409,9 +435,17 @@ export async function buildApp() {
     );
   };
 
+  const codeCheckService = new CodeCheckService(
+    execService,
+    workspaceService,
+    (agentId) => agentRegistry.getAgent(agentId)?.codeChecks,
+  );
+
   const builtinToolRegistry = createBuiltinToolRegistry({
     workspace: workspaceService,
     exec: execService,
+    git: gitService,
+    codeChecks: codeCheckService,
     skills: { registry: skillRegistry },
     addons: {
       addonsDir: path.join(env.AIDY_HOME, 'addons'),
@@ -499,6 +533,7 @@ export async function buildApp() {
       : {}),
     // Built later, once the DB is up; read when a plan is sent to a task.
     getTaskService: () => taskService,
+    codeChecks: codeCheckService,
     ...(dbAdapter
       ? {
           recordRunSpan: (span) => {
