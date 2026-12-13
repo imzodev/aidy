@@ -314,6 +314,23 @@ export const gitPushMeta: ToolMeta = {
     'Push the current branch to origin (never forced, never the main branch). Pushing to GitHub needs the stored GitHub token; the person is asked to approve each push. Afterwards, open a pull request with the GitHub tools if you have them.',
 };
 
+export const codeMapMeta: ToolMeta = {
+  name: 'code_map',
+  category: 'Code',
+  description:
+    'Map a codebase: its source files, most-used first, with the classes, functions, types and methods each defines (and their lines). ' +
+    'Start here in an unfamiliar repo to see how it is organised before reading files. Pass path for one repo or folder.',
+};
+
+export const codeFindMeta: ToolMeta = {
+  name: 'code_find',
+  category: 'Code',
+  description:
+    'Find code by describing it ("where are expired auth tokens refreshed"), ranked by how well file paths, names and code match your words, ' +
+    'with the best lines shown. Names are split into words, so refreshAuthToken matches "refresh token". ' +
+    'Use code_search instead when you know the exact text or pattern.',
+};
+
 // ── Skills ────────────────────────────────────────────────────────────────────
 
 export const skillCreateMeta: ToolMeta = {
@@ -1016,6 +1033,8 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   codeEditMeta,
   codeSearchMeta,
   codeGlobMeta,
+  codeMapMeta,
+  codeFindMeta,
   codeNavMeta,
   gitCloneMeta,
   gitInitMeta,

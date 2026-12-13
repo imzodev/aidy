@@ -100,6 +100,8 @@ export type { SessionMessageAttachment };
 export type SessionMessage = SharedSessionMessage & {
   reasoningContent?: string;
   attachments?: SessionMessageAttachment[];
+  /** The reply (run) that wrote it; null for user messages. */
+  runId?: string | null;
 };
 
 /**

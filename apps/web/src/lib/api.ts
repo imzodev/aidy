@@ -4,7 +4,12 @@
  */
 
 import { ApiRequestError } from '@aidyagent/shared-types';
-import type { UpdateCheckResult, UpdateState } from '@aidyagent/shared-types';
+import type {
+  RunCheckpointSummary,
+  UndoCheckpointResult,
+  UpdateCheckResult,
+  UpdateState,
+} from '@aidyagent/shared-types';
 import { getStoredToken } from './auth-token';
 
 export type {
@@ -333,6 +338,57 @@ export async function listRuns(
 ): Promise<{ items: SessionRun[] } | ApiError> {
   const response = await apiFetch(`${API_BASE}/api/sessions/${sessionId}/runs`);
   return response.json();
+}
+
+/**
+ * Replies in a chat that changed files through the agent's file tools.
+ */
+export async function listCheckpoints(
+  sessionId: string,
+): Promise<RunCheckpointSummary[]> {
+  const response = await apiFetch(
+    `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`,
+  );
+  if (!response.ok) return [];
+  const body = (await response.json()) as { items?: RunCheckpointSummary[] };
+  return body.items ?? [];
+}
+
+/**
+ * Put back the files a reply changed. Without force, files changed again
+ * since come back as conflicts and nothing is touched.
+ */
+export async function undoCheckpoint(
+  sessionId: string,
+  runId: string,
+  force = false,
+): Promise<UndoCheckpointResult> {
+  const response = await apiFetch(
+    `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(runId)}/undo`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(force ? { force: true } : {}),
+    },
+  );
+  const body = (await response.json().catch(() => ({}))) as {
+    restored?: string[];
+    skipped?: string[];
+    conflicts?: string[];
+    error?: string;
+  };
+  if (response.ok) {
+    return {
+      ok: true,
+      restored: body.restored ?? [],
+      skipped: body.skipped ?? [],
+    };
+  }
+  return {
+    ok: false,
+    ...(body.conflicts ? { conflicts: body.conflicts } : {}),
+    error: body.error ?? `Undo failed: ${response.statusText}`,
+  };
 }
 
 /**

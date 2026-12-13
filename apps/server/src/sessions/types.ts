@@ -192,6 +192,7 @@ export type SessionMessageServiceOptions = {
   getTaskService?: () => import('../tasks/service').TaskService | undefined;
   /** Project checks: code_check approvals and the automatic check. */
   codeChecks?: import('../code-checks/service').CodeCheckService;
+  checkpoints?: import('../checkpoints/service.js').CheckpointService;
   /** Attachment storage for image/audio chat media (requires DB) */
   attachments?: import('../attachments/service').AttachmentService;
   /**

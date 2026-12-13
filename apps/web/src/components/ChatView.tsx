@@ -14,7 +14,13 @@ import { LoadMoreControl } from './LoadMoreControl';
 import { MessageContent } from './MessageContent';
 import { Wordmark } from './ui/Wordmark';
 import { AgentAvatar } from './avatar/AgentAvatar';
-import type { AvatarAgent, AvatarMood } from '@aidyagent/shared-types';
+import type {
+  AvatarAgent,
+  AvatarMood,
+  RunCheckpointSummary,
+  UndoCheckpointResult,
+} from '@aidyagent/shared-types';
+import { ReplyChangesBar } from './ReplyChangesBar';
 
 type StreamingToolCall = {
   id: string;
@@ -63,9 +69,24 @@ type ChatViewProps = {
   agent?: AvatarAgent;
   /** What the agent is doing, for its live avatar. */
   avatarMood?: AvatarMood;
+  /** Replies that changed files, shown with an undo under their last message. */
+  checkpoints?: RunCheckpointSummary[];
+  onUndoCheckpoint?: (
+    runId: string,
+    force: boolean,
+  ) => Promise<UndoCheckpointResult>;
 };
 
 export function ChatView(props: ChatViewProps) {
+  const checkpointsByRun = createMemo(
+    () => new Map((props.checkpoints ?? []).map((c) => [c.runId, c])),
+  );
+  // The bar goes under the last message of the reply that made the changes.
+  const checkpointAfter = (index: number) => {
+    const runId = props.messages[index]?.runId;
+    if (!runId || props.messages[index + 1]?.runId === runId) return undefined;
+    return checkpointsByRun().get(runId);
+  };
   const superseded = createMemo(() =>
     supersededWidgets(props.messages.map((m) => m.content)),
   );
@@ -280,11 +301,28 @@ export function ChatView(props: ChatViewProps) {
         />
         <For each={props.messages}>
           {(message, index) => (
-            <MessageListItem
-              message={message}
-              previous={index() > 0 ? props.messages[index() - 1] : undefined}
-              supersededUi={superseded().has(index())}
-            />
+            <>
+              <MessageListItem
+                message={message}
+                previous={index() > 0 ? props.messages[index() - 1] : undefined}
+                supersededUi={superseded().has(index())}
+              />
+              <Show when={checkpointAfter(index())}>
+                {(cp) => (
+                  <ReplyChangesBar
+                    checkpoint={cp()}
+                    onUndo={(force) =>
+                      props.onUndoCheckpoint
+                        ? props.onUndoCheckpoint(cp().runId, force)
+                        : Promise.resolve({
+                            ok: false,
+                            error: 'Undo unavailable.',
+                          })
+                    }
+                  />
+                )}
+              </Show>
+            </>
           )}
         </For>
       </Show>

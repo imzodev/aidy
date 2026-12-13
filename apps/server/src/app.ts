@@ -120,6 +120,7 @@ import { AuthMiddleware } from './websocket/middleware/auth';
 import { createWorkspaceService } from './workspace';
 import { createExecService } from './exec/service';
 import { CodeCheckService } from './code-checks/service.js';
+import { CheckpointService } from './checkpoints/service.js';
 import { createBuiltinToolRegistry } from './tools';
 import { toolRoutes } from './routes/tools';
 import { createSkillRegistry } from './skills';
@@ -437,6 +438,10 @@ export async function buildApp() {
     );
   };
 
+  const checkpointService = new CheckpointService(
+    path.join(env.AIDY_HOME, 'checkpoints'),
+    workspaceService,
+  );
   const codeCheckService = new CodeCheckService(
     execService,
     workspaceService,
@@ -537,6 +542,7 @@ export async function buildApp() {
     // Built later, once the DB is up; read when a plan is sent to a task.
     getTaskService: () => taskService,
     codeChecks: codeCheckService,
+    checkpoints: checkpointService,
     ...(dbAdapter
       ? {
           recordRunSpan: (span) => {
@@ -849,6 +855,7 @@ export async function buildApp() {
       await api.register(sessionRoutes, {
         sessionService: services.sessions,
         authMiddleware,
+        checkpoints: checkpointService,
       });
 
       // Attachment upload/serving (requires DB-backed attachment storage)
