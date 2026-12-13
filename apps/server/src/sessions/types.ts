@@ -1,5 +1,10 @@
 import type { SessionMessage, SessionRun } from '@aidyagent/db';
-import type { AppSpec, MessageOrigin, UiSpec } from '@aidyagent/shared-types';
+import type {
+  AppSpec,
+  MessageOrigin,
+  RunResumeKind,
+  UiSpec,
+} from '@aidyagent/shared-types';
 import type { SessionMessageRecord, SessionRunRecord } from '../types';
 
 /**
@@ -30,6 +35,13 @@ export type SubmitMessageInput = {
   attended?: boolean;
   /** Set when the message wasn't written by the person in the chat. */
   origin?: MessageOrigin;
+  /**
+   * Continue this run after a server restart cuts it off. Set by callers that
+   * can still show the reply afterwards: the web chat and chat channels.
+   */
+  resumable?: RunResumeKind;
+  /** Id of the interrupted run this one continues. */
+  resumeOf?: string;
 };
 
 /**
