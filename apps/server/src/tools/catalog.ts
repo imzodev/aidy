@@ -239,6 +239,63 @@ export const codeGlobMeta: ToolMeta = {
     'Requires ripgrep on PATH (installed by setup scripts).',
 };
 
+// ── Git ───────────────────────────────────────────────────────────────────────
+
+export const gitCloneMeta: ToolMeta = {
+  name: 'git_clone',
+  category: 'Git',
+  description:
+    'Clone a repository (https URL) into a folder of the workspace. GitHub repos use the stored GitHub token, so private repos work when one is set.',
+};
+
+export const gitInitMeta: ToolMeta = {
+  name: 'git_init',
+  category: 'Git',
+  description:
+    'Start a new git repository in a workspace folder, on branch main.',
+};
+
+export const gitStatusMeta: ToolMeta = {
+  name: 'git_status',
+  category: 'Git',
+  description:
+    "Show a repository's current branch, how far it is ahead of or behind its remote, changed and untracked files, and which branch is main.",
+};
+
+export const gitDiffMeta: ToolMeta = {
+  name: 'git_diff',
+  category: 'Git',
+  description:
+    'Show what changed in a repository: a per-file summary, then the patch (long patches are cut; narrow with path). Unstaged changes by default; staged with staged, or against a branch with base (e.g. base "main" to review everything on your branch).',
+};
+
+export const gitLogMeta: ToolMeta = {
+  name: 'git_log',
+  category: 'Git',
+  description: 'List recent commits of a repository, newest first.',
+};
+
+export const gitBranchMeta: ToolMeta = {
+  name: 'git_branch',
+  category: 'Git',
+  description:
+    'Switch to a branch, creating it if needed (optionally from another branch or commit). Uncommitted changes come along. Work on your own branch: commits and pushes to the main branch are refused.',
+};
+
+export const gitCommitMeta: ToolMeta = {
+  name: 'git_commit',
+  category: 'Git',
+  description:
+    "Commit changes on the current branch: every change by default, or only the given paths. Refused on the repository's main branch; create a branch with git_branch first. Commits are written under the agent's name.",
+};
+
+export const gitPushMeta: ToolMeta = {
+  name: 'git_push',
+  category: 'Git',
+  description:
+    'Push the current branch to origin (never forced, never the main branch). Pushing to GitHub needs the stored GitHub token; the person is asked to approve each push. Afterwards, open a pull request with the GitHub tools if you have them.',
+};
+
 // ── Skills ────────────────────────────────────────────────────────────────────
 
 export const skillCreateMeta: ToolMeta = {
@@ -941,6 +998,14 @@ export const ALL_TOOL_METAS: ToolMeta[] = [
   codeEditMeta,
   codeSearchMeta,
   codeGlobMeta,
+  gitCloneMeta,
+  gitInitMeta,
+  gitStatusMeta,
+  gitDiffMeta,
+  gitLogMeta,
+  gitBranchMeta,
+  gitCommitMeta,
+  gitPushMeta,
   execRunMeta,
   skillCreateMeta,
   skillUpdateMeta,

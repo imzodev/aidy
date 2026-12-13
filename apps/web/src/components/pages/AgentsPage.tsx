@@ -1453,6 +1453,7 @@ export function AgentsPage(props: AgentsPageProps) {
                       'Workspace',
                       'Media',
                       'Code',
+                      'Git',
                       'Execution',
                       'Skills',
                       'Pulses',

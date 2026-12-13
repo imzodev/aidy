@@ -505,6 +505,16 @@ export const appConfigSchema = z
     execution: executionConfigSchema.optional().default({}),
     /** Who Aidy works for and where to reach them. */
     owner: ownerConfigSchema.optional(),
+    /**
+     * Author of commits made by agents' git tools. Unset: the agent's name
+     * and `<agentId>@agents.aidy.invalid`.
+     */
+    git: z
+      .object({
+        authorName: z.string().min(1).optional(),
+        authorEmail: z.string().email().optional(),
+      })
+      .optional(),
   })
   .superRefine((config, ctx) => {
     const providerIds = new Set<string>();

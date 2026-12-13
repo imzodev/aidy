@@ -21,7 +21,12 @@ import {
   registerHttpLogger,
   toPinoStyleLogger,
 } from './lib/logger';
-import { ensureEncryptionKey } from './mcp/secret-crypto';
+import {
+  decryptSecret,
+  ensureEncryptionKey,
+  isEncryptedSecret,
+} from './mcp/secret-crypto';
+import { GitService } from './git/service.js';
 import {
   buildCredentialResolver,
   noopInvalidator,
@@ -105,6 +110,7 @@ import {
 import { createAppConfigService } from './config/service';
 import { websocketGatewayPlugin, type WebSocketGateway } from './websocket';
 import {
+  GITHUB_TOKEN_SECRET,
   WORKFLOW_UPDATED_EVENT,
   type WorkflowUpdatedPayload,
 } from '@aidyagent/shared-types';
@@ -350,6 +356,25 @@ export async function buildApp() {
   });
 
   const execService = createExecService({ sandbox: env.AIDY_EXEC_SANDBOX });
+  // The GitHub MCP server's token doubles as the push credential; an env
+  // var wins over the pasted secret, as it does for MCP servers.
+  const gitService = new GitService(workspaceService, {
+    getToken: () => {
+      const fromEnv = process.env[GITHUB_TOKEN_SECRET];
+      if (fromEnv) return fromEnv;
+      const stored = configService.getMcpSecrets()[GITHUB_TOKEN_SECRET];
+      if (!stored) return undefined;
+      return isEncryptedSecret(stored) ? decryptSecret(stored) : stored;
+    },
+    getAuthor: (agentId) => {
+      const git = configService.getConfig().git;
+      return {
+        name:
+          git?.authorName ?? agentRegistry.getAgent(agentId)?.name ?? 'Aidy',
+        email: git?.authorEmail ?? `${agentId}@agents.aidy.invalid`,
+      };
+    },
+  });
   // Detect at boot so the sandbox status is logged once, not on the first
   // command an agent runs.
   execService.getSandboxKind();
@@ -412,6 +437,7 @@ export async function buildApp() {
   const builtinToolRegistry = createBuiltinToolRegistry({
     workspace: workspaceService,
     exec: execService,
+    git: gitService,
     skills: { registry: skillRegistry },
     addons: {
       addonsDir: path.join(env.AIDY_HOME, 'addons'),

@@ -18,6 +18,7 @@ export * from './providers.js';
 export * from './choices.js';
 export * from './interactive-ui.js';
 export * from './tool-approval.js';
+export * from './git.js';
 export * from './plan-mode.js';
 export * from './tool-audit.js';
 export * from './provider-retry.js';
