@@ -10,7 +10,12 @@ import {
 } from '@aidyagent/shared-types';
 
 /** Native tools that act outside the chat and are held for approval. */
-const NATIVE_ASK = new Set(['exec_run', 'workspace_delete', 'channel_send']);
+const NATIVE_ASK = new Set([
+  'exec_run',
+  'workspace_delete',
+  'channel_send',
+  'git_push',
+]);
 
 /** Browser tools that click, type or otherwise change a page. */
 const BROWSER_INTERACT = new Set([
@@ -88,6 +93,9 @@ export function describeToolCall(
   }
   if (toolName === 'workspace_delete') {
     return `Delete from the workspace: ${clip(str('path') ?? stableArgsKey(args), 200)}`;
+  }
+  if (toolName === 'git_push') {
+    return `Push the current branch of ${str('repo') ?? 'the workspace repository'} to its remote`;
   }
   if (toolName === 'channel_send') {
     return `Send a message through a channel: ${clip(str('text') ?? str('message') ?? stableArgsKey(args), 300)}`;
