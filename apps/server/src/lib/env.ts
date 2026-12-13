@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SERVER_PORT, resolveJwtSecret } from '@aidyagent/config';
+import { EXEC_SANDBOX_MODES } from '@aidyagent/shared-types';
 
 const workspaceRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -44,6 +45,8 @@ const envSchema = z
     APP_CONFIG_PATH: z.string().optional(),
     APP_CONFIG_TEMPLATE_PATH: z.string().default(defaultAppConfigTemplatePath),
     LOG_LEVEL: z.string().default('info'),
+    // OS sandbox for exec_run: auto (sandbox if the host can), required, off.
+    AIDY_EXEC_SANDBOX: z.enum(EXEC_SANDBOX_MODES).default('auto'),
     // WebSocket configuration
     WS_ENABLED: z
       .string()

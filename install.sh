@@ -356,6 +356,48 @@ check_ripgrep() {
 }
 
 # ============================================================================
+# bubblewrap Provisioning (exec_run sandbox, Linux only)
+# ============================================================================
+# exec_run wraps agent shell commands in bubblewrap so they can only write to
+# the agent's workspace. Without it commands still run, unsandboxed, and the
+# server logs a warning. macOS uses the built-in sandbox-exec instead.
+
+ensure_bubblewrap() {
+    case "$OS" in
+        linux|linux-wsl) ;;
+        *) return 0 ;;
+    esac
+
+    if command -v bwrap >/dev/null 2>&1; then
+        log_success "bubblewrap found (agent commands are sandboxed)"
+        return 0
+    fi
+
+    log_info "Installing bubblewrap (sandbox for agent shell commands)..."
+    local sudo_cmd=""
+    if [ "$(id -u 2>/dev/null || echo 1000)" -ne 0 ]; then
+        command -v sudo >/dev/null 2>&1 && sudo_cmd="sudo"
+    fi
+    case "$DISTRO_FAMILY" in
+        debian)
+            $sudo_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap >/dev/null 2>&1 || true
+            ;;
+        rhel)
+            $sudo_cmd dnf install -y bubblewrap >/dev/null 2>&1 || true
+            ;;
+        arch)
+            $sudo_cmd pacman -S --noconfirm bubblewrap >/dev/null 2>&1 || true
+            ;;
+    esac
+
+    if command -v bwrap >/dev/null 2>&1; then
+        log_success "bubblewrap installed (agent commands are sandboxed)"
+    else
+        log_warn "Could not install bubblewrap — agent shell commands will run unsandboxed"
+    fi
+}
+
+# ============================================================================
 # uv / uvx Provisioning (Python-based MCP servers)
 # ============================================================================
 # Node-based MCP servers launch through `npx`, which the managed Node install
@@ -626,6 +668,7 @@ main() {
 
     check_node
     check_ripgrep
+    ensure_bubblewrap
     check_uv
     check_git
     install_aidy
