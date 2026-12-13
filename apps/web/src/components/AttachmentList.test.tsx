@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@solidjs/testing-library';
 import { AttachmentList } from './AttachmentList';
 import * as api from '../lib/api';
+import * as pdfCover from '../lib/pdf-cover';
 import type { SessionMessageAttachment } from '../lib/api';
 
 // Only the object-URL fetch is used by this component; everything else in
@@ -9,6 +10,9 @@ import type { SessionMessageAttachment } from '../lib/api';
 vi.mock('../lib/api', () => ({
   fetchAttachmentObjectUrl: vi.fn(),
 }));
+
+// pdf.js needs a real canvas; the cover is stubbed and tested by its output.
+vi.mock('../lib/pdf-cover', () => ({ renderPdfCover: vi.fn() }));
 
 function attachment(
   overrides: Partial<SessionMessageAttachment>,
@@ -104,6 +108,58 @@ describe('AttachmentList', () => {
     expect(video).toHaveAttribute('src', 'blob:video');
     // Lazy: don't pull the whole file until the user hits play.
     expect(video).toHaveAttribute('preload', 'metadata');
+  });
+
+  it('renders a PDF as a card with its first page and page count', async () => {
+    vi.mocked(api.fetchAttachmentObjectUrl).mockResolvedValue('blob:pdf');
+    vi.mocked(pdfCover.renderPdfCover).mockResolvedValue({
+      imageUrl: 'blob:cover',
+      pageCount: 3,
+    });
+
+    render(() => (
+      <AttachmentList
+        attachments={[
+          attachment({
+            kind: 'document',
+            mimeType: 'application/pdf',
+            name: 'invoice.pdf',
+          }),
+        ]}
+      />
+    ));
+
+    const cover = await screen.findByRole('img', {
+      name: 'First page of invoice.pdf',
+    });
+    expect(cover).toHaveAttribute('src', 'blob:cover');
+    expect(pdfCover.renderPdfCover).toHaveBeenCalledWith('blob:pdf');
+    expect(screen.getByText('3 pages')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Open invoice.pdf' }),
+    ).toHaveAttribute('href', 'blob:pdf');
+  });
+
+  it('still opens a PDF whose page cannot be drawn', async () => {
+    vi.mocked(api.fetchAttachmentObjectUrl).mockResolvedValue('blob:pdf');
+    vi.mocked(pdfCover.renderPdfCover).mockRejectedValue(new Error('bad'));
+
+    render(() => (
+      <AttachmentList
+        attachments={[
+          attachment({
+            kind: 'document',
+            mimeType: 'application/pdf',
+            name: 'scan.pdf',
+          }),
+        ]}
+      />
+    ));
+
+    const link = await screen.findByRole('link', { name: 'Open scan.pdf' });
+    await vi.waitFor(() => expect(link).toHaveAttribute('href', 'blob:pdf'));
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('PDF')).toBeInTheDocument();
   });
 
   it('shows an unavailable chip when the bytes fail to load', async () => {

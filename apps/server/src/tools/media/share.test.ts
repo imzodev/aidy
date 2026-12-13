@@ -117,6 +117,22 @@ describe('media tools', () => {
       );
     });
 
+    it('shares a PDF as a document', async () => {
+      await writeFixture('reports/invoice.pdf', '%PDF-1.4');
+      const tool = createMediaShareTool(workspace);
+
+      const result = await tool.execute({ path: 'reports/invoice.pdf' }, CTX);
+
+      expect(result.ok).toBe(true);
+      const ok = result as {
+        ok: true;
+        content: string;
+        media: { mimeType: string; name: string };
+      };
+      expect(ok.content).toBe('Shared document "invoice.pdf" in chat.');
+      expect(ok.media.mimeType).toBe('application/pdf');
+    });
+
     it('rejects unsupported file types', async () => {
       await writeFixture('notes.txt');
       const tool = createMediaShareTool(workspace);

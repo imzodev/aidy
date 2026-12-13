@@ -20,11 +20,12 @@ describe('kindForMimeType', () => {
     expect(kindForMimeType('video/mp4')).toBe('video');
     expect(kindForMimeType('video/webm')).toBe('video');
     expect(kindForMimeType('video/ogg')).toBe('video');
+    expect(kindForMimeType('application/pdf')).toBe('document');
+    expect(mimeTypeForPath('reports/q3.PDF')).toBe('application/pdf');
   });
 
   it('returns null for unsupported types', () => {
     expect(kindForMimeType('text/plain')).toBeNull();
-    expect(kindForMimeType('application/pdf')).toBeNull();
     expect(kindForMimeType('video/quicktime')).toBeNull();
   });
 });
