@@ -18,6 +18,7 @@ vi.mock('@whiskeysockets/baileys', () => {
     off: vi.fn(),
     sendText: vi.fn(),
     patch: vi.fn(),
+    sendMessage: vi.fn(async () => ({ key: { id: 'm1' } })),
   };
   return {
     default: vi.fn(() => mockSocket),
@@ -116,6 +117,37 @@ describe('WhatsAppChannel', () => {
           browser: expect.arrayContaining(['Aidy']),
         }),
       );
+    });
+  });
+
+  describe('send', () => {
+    it('sends the text as checked, and reports it as sent', async () => {
+      const { WhatsAppChannel } = await import('./service.js');
+      const { default: makeSocket } = await import('@whiskeysockets/baileys');
+      const onSent = vi.fn();
+      const channel = new WhatsAppChannel(mockConfig, {
+        ...mockDeps,
+        beforeSend: async (_channel, _target, text) => `${text} (checked)`,
+        onSent,
+      });
+      await channel.connect();
+      const socket = vi.mocked(makeSocket).mock.results[0]?.value as {
+        ev: { on: ReturnType<typeof vi.fn> };
+        sendMessage: ReturnType<typeof vi.fn>;
+      };
+      const onUpdate = socket.ev.on.mock.calls.find(
+        ([event]) => event === 'connection.update',
+      )?.[1] as (update: { connection: string }) => Promise<void>;
+      expect(await channel.send('+52 155', 'Hi')).toBe(false);
+      expect(onSent).not.toHaveBeenCalled();
+
+      await onUpdate({ connection: 'open' });
+      expect(await channel.send('+52 155', 'Hi')).toBe(true);
+      const jid = '52155@s.whatsapp.net';
+      expect(socket.sendMessage).toHaveBeenCalledWith(jid, {
+        text: 'Hi (checked)',
+      });
+      expect(onSent).toHaveBeenCalledWith('test-channel', jid, 'Hi (checked)');
     });
   });
 

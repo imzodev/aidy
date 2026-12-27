@@ -4,6 +4,7 @@ import type { SessionMessageService } from '../sessions/service';
 import { ChannelRegistry } from './registry.js';
 import type { IChannel } from './interface.js';
 import type {
+  ChannelApprovals,
   ChannelWorkflowTriggers,
   SessionRoute,
 } from './message-handler.js';
@@ -18,6 +19,16 @@ export type ChannelRegistryDeps = {
   getWorkflowTriggers?: () => ChannelWorkflowTriggers | undefined;
   /** Remember which chat a session replies to. */
   recordSessionRoute?: (route: SessionRoute) => Promise<void>;
+  /** Answers to approval requests, and who is writing. */
+  getApprovals?: () => ChannelApprovals | undefined;
+  /** Checks a message just before it is sent, and may change it. */
+  beforeSend?: (
+    channelId: string,
+    target: string,
+    text: string,
+  ) => Promise<string>;
+  /** Told about every message sent, after it went out. */
+  onSent?: (channelId: string, target: string, text: string) => void;
 };
 
 // Re-export all public types

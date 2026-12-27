@@ -220,9 +220,14 @@ export type MessagePage<T> = {
 /**
  * Who wrote a user-role message when it wasn't the person in the chat.
  * Stored as `metadata.origin`: scheduler prompts (pulses, reminders, the
- * briefing), work one agent hands another, and the note that continues a run
- * cut off by a restart are marked so background learning doesn't mistake them
- * for things the owner said.
+ * briefing), work one agent hands another, the note that continues a run cut
+ * off by a restart, and the outcome of an approval are marked so background
+ * learning doesn't mistake them for things the owner said.
  */
-export const MESSAGE_ORIGIN_VALUES = ['scheduler', 'agent', 'resume'] as const;
+export const MESSAGE_ORIGIN_VALUES = [
+  'scheduler',
+  'agent',
+  'resume',
+  'approval',
+] as const;
 export type MessageOrigin = (typeof MESSAGE_ORIGIN_VALUES)[number];

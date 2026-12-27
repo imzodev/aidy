@@ -8,18 +8,12 @@
  * banner on a workflow page).
  */
 
-import {
-  createEffect,
-  createSignal,
-  onCleanup,
-  onMount,
-  type Accessor,
-} from 'solid-js';
+import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
 import {
   WORKFLOW_UPDATED_EVENT,
   type WorkflowUpdatedPayload,
 } from '@aidyagent/shared-types';
-import { useWebSocketContext } from './ws-provider';
+import { onServerEvent } from './live-events';
 import { listPendingApprovals } from './api-tasks';
 import type { PendingApprovalDto } from './types';
 
@@ -29,24 +23,9 @@ import type { PendingApprovalDto } from './types';
  * been missed while it was down.
  */
 export function onWorkflowUpdated(handler: (taskId: string | null) => void) {
-  const ws = useWebSocketContext();
-  createEffect(() => {
-    const client = ws.client();
-    if (!client) return;
-    const off = client.on<{ payload?: WorkflowUpdatedPayload }>(
-      WORKFLOW_UPDATED_EVENT,
-      (message) => {
-        const taskId = message?.payload?.taskId;
-        if (taskId) handler(taskId);
-      },
-    );
-    onCleanup(off);
-  });
-  let wasConnected = ws.isConnected();
-  createEffect(() => {
-    const connected = ws.isConnected();
-    if (connected && !wasConnected) handler(null);
-    wasConnected = connected;
+  onServerEvent<WorkflowUpdatedPayload>(WORKFLOW_UPDATED_EVENT, (payload) => {
+    if (payload === null) handler(null);
+    else if (payload.taskId) handler(payload.taskId);
   });
 }
 

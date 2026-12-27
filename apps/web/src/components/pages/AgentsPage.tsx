@@ -71,6 +71,7 @@ import {
   resolveReasoningSupport,
   type AgentIdentity,
   type AgentToolApproval,
+  type AllowRuleList,
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
 import {
@@ -559,12 +560,12 @@ export function AgentsPage(props: AgentsPageProps) {
   ) => {
     const agent = selectedAgent();
     if (!agent) return;
-    // Leaving `allow` out keeps the rules on the server, including any a
-    // chat added since this page loaded.
-    const { allow: _allow, ...rest } = agent.toolApproval ?? {};
-    await saveToolApproval(agent.id, { ...rest, [key]: value });
+    // Leaving the rule lists out keeps the ones on the server, including any
+    // rule added while approving since this page loaded.
+    const { attended, unattended } = agent.toolApproval ?? {};
+    await saveToolApproval(agent.id, { attended, unattended, [key]: value });
   };
-  const handleRemoveAllowRule = async (rule: string) => {
+  const handleRemoveAllowRule = async (list: AllowRuleList, rule: string) => {
     const agent = selectedAgent();
     if (!agent) return;
     // Rules may have been added from a chat since this page loaded.
@@ -580,7 +581,7 @@ export function AgentsPage(props: AgentsPageProps) {
     }
     await saveToolApproval(agent.id, {
       ...toolApproval,
-      allow: (toolApproval.allow ?? []).filter((r) => r !== rule),
+      [list]: (toolApproval[list] ?? []).filter((r) => r !== rule),
     });
   };
 
@@ -1062,7 +1063,11 @@ export function AgentsPage(props: AgentsPageProps) {
                     </select>
                   </div>
                   <div class="flex items-center gap-2">
-                    <label class="font-medium" for="agent-approval-unattended">
+                    <label
+                      class="font-medium"
+                      for="agent-approval-unattended"
+                      title="Pulses, tasks and workflows. Chats with customers always ask you by message, unless this is set to Block."
+                    >
                       In background runs:
                     </label>
                     <select
@@ -1079,6 +1084,7 @@ export function AgentsPage(props: AgentsPageProps) {
                       }
                     >
                       <option value="allow">Run</option>
+                      <option value="ask">Ask me by message</option>
                       <option value="deny">Block</option>
                     </select>
                   </div>
@@ -1088,40 +1094,50 @@ export function AgentsPage(props: AgentsPageProps) {
                     </span>
                   </Show>
                 </div>
-                {/* Calls picked "Always allow" on an approval card */}
-                <Show
-                  when={
-                    (selectedAgent()?.toolApproval?.allow?.length ?? 0) > 0 &&
-                    selectedAgent()?.toolApproval?.allow
+                {/* Calls answered with "always" when they asked for approval */}
+                <For
+                  each={
+                    [
+                      ['allow', 'Always allowed:'],
+                      ['customerAllow', 'Always allowed for customers:'],
+                    ] as const
                   }
                 >
-                  {(allow) => (
-                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
-                      <span class="font-medium">Always allowed:</span>
-                      <For each={allow()}>
-                        {(rule) => (
-                          <span
-                            class="inline-flex max-w-full items-center gap-1 rounded-full bg-gray-100 dark:bg-gray-700 py-0.5 pl-2 pr-1 font-mono"
-                            title={rule}
-                          >
-                            <span class="truncate">
-                              {describeAllowRule(rule)}
-                            </span>
-                            <button
-                              type="button"
-                              class="flex-shrink-0 rounded-full p-0.5 hover:bg-gray-200 dark:hover:bg-gray-600"
-                              aria-label={`Stop always allowing ${describeAllowRule(rule)}`}
-                              title="Ask again for this"
-                              onClick={() => void handleRemoveAllowRule(rule)}
+                  {([list, label]) => (
+                    <Show
+                      when={
+                        (selectedAgent()?.toolApproval?.[list]?.length ?? 0) > 0
+                      }
+                    >
+                      <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                        <span class="font-medium">{label}</span>
+                        <For each={selectedAgent()?.toolApproval?.[list] ?? []}>
+                          {(rule) => (
+                            <span
+                              class="inline-flex max-w-full items-center gap-1 rounded-full bg-gray-100 dark:bg-gray-700 py-0.5 pl-2 pr-1 font-mono"
+                              title={rule}
                             >
-                              <X size={12} />
-                            </button>
-                          </span>
-                        )}
-                      </For>
-                    </div>
+                              <span class="truncate">
+                                {describeAllowRule(rule)}
+                              </span>
+                              <button
+                                type="button"
+                                class="flex-shrink-0 rounded-full p-0.5 hover:bg-gray-200 dark:hover:bg-gray-600"
+                                aria-label={`Stop always allowing ${describeAllowRule(rule)}`}
+                                title="Ask again for this"
+                                onClick={() =>
+                                  void handleRemoveAllowRule(list, rule)
+                                }
+                              >
+                                <X size={12} />
+                              </button>
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
                   )}
-                </Show>
+                </For>
 
                 {/* Typecheck/lint (and tests) after code edits, before finishing */}
                 <Show when={selectedAgent()!.tools?.includes('code_edit')}>

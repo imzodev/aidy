@@ -28,7 +28,7 @@ export function createSessionsSendTool(deps: SessionsToolDeps): BuiltinTool {
       required: ['sessionId', 'content'],
     },
 
-    async execute(args, _ctx) {
+    async execute(args, ctx) {
       const sessionId = args['sessionId'];
       const content = args['content'];
       const agentId =
@@ -61,22 +61,15 @@ export function createSessionsSendTool(deps: SessionsToolDeps): BuiltinTool {
         }
 
         // Fire-and-forget: dispatch asynchronously, don't await
-        const dispatchPromise = agentId
-          ? sessionService.submitMessageStreaming({
-              sessionId: sessionId.trim(),
-              role: 'user',
-              content: content.trim(),
-              agentId,
-              origin: 'agent',
-              onStreamEvent: () => {},
-            })
-          : sessionService.submitMessageStreaming({
-              sessionId: sessionId.trim(),
-              role: 'user',
-              content: content.trim(),
-              origin: 'agent',
-              onStreamEvent: () => {},
-            });
+        const dispatchPromise = sessionService.submitMessageStreaming({
+          sessionId: sessionId.trim(),
+          role: 'user',
+          content: content.trim(),
+          ...(agentId ? { agentId } : {}),
+          origin: 'agent',
+          ...(ctx?.runId ? { parentRunId: ctx.runId } : {}),
+          onStreamEvent: () => {},
+        });
         void dispatchPromise.catch((_err: unknown) => {
           // Silently ignored — the run will show as failed via sessions_read
         });

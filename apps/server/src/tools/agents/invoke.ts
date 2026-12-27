@@ -65,6 +65,7 @@ export function createAgentsInvokeTool(deps: AgentToolsDeps): BuiltinTool {
         content: content.trim(),
         ...(sessionId ? { sessionId } : {}),
         ...(ctx.sessionId ? { parentSessionId: ctx.sessionId } : {}),
+        ...(ctx.runId ? { parentRunId: ctx.runId } : {}),
       });
 
       if (!result.ok) {
@@ -155,6 +156,7 @@ export function createAgentsInvokeAndWaitTool(
         content: content.trim(),
         ...(sessionId ? { sessionId } : {}),
         ...(ctx?.sessionId ? { parentSessionId: ctx.sessionId } : {}),
+        ...(ctx?.runId ? { parentRunId: ctx.runId } : {}),
       });
 
       if (!dispatchResult.ok) {

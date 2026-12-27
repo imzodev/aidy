@@ -252,7 +252,7 @@ const INVISIBLE =
  * Short values come first, so a long body can't push the recipient out, and
  * whatever is cut is counted or named.
  */
-export function describeConnectorArgs(args: Record<string, unknown>): string {
+export function describeCallArgs(args: Record<string, unknown>): string {
   const entries = Object.entries(args)
     .filter(([, value]) => value !== undefined && value !== null)
     .map(([key, value]) => {

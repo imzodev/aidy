@@ -2,9 +2,14 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { SessionMessageService } from '../../sessions/service.js';
 import {
   handleInboundChannelMessage,
+  type ChannelApprovals,
   type ChannelWorkflowTriggers,
   type SessionRoute,
 } from '../message-handler.js';
+
+/** One-to-one chats have a phone number or a LID; groups end in `@g.us`. */
+const isDirectChat = (jid: string | undefined): boolean =>
+  /@(s\.whatsapp\.net|lid)$/.test(jid ?? '');
 
 // Re-export so existing WhatsApp callers/tests keep importing from here.
 export { clearSessionMapForTesting } from '../message-handler.js';
@@ -41,6 +46,7 @@ export async function handleInboundWhatsAppMessage(params: {
   /** Chat JID replies go to. */
   replyTarget?: string;
   recordRoute?: ((route: SessionRoute) => Promise<void>) | undefined;
+  approvals?: ChannelApprovals | undefined;
 }): Promise<string | null> {
   return handleInboundChannelMessage({
     channelType: 'whatsapp',
@@ -61,6 +67,8 @@ export async function handleInboundWhatsAppMessage(params: {
     logger: params.logger,
     workflowTriggers: params.workflowTriggers,
     recordRoute: params.recordRoute,
+    approvals: params.approvals,
+    direct: isDirectChat(params.replyTarget),
     ...(params.replyTarget ? { replyTarget: params.replyTarget } : {}),
   });
 }

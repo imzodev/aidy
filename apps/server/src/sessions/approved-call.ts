@@ -3,7 +3,22 @@ import {
   type ModelStreamEvent,
   type ProviderResult,
 } from '@aidyagent/runtime';
-import type { HeldToolCall } from '@aidyagent/shared-types';
+import type { HeldToolCall, RunStarter } from '@aidyagent/shared-types';
+
+/** The tool call id an approved call gets in the run that makes it. */
+export const approvedCallId = (runId: string): string => `approved_${runId}`;
+
+/**
+ * Whose approvals a run may use. The card's approvals belong to the web chat
+ * they were given in; a customer writing in the same session gets none of them.
+ */
+export const approvalKey = (
+  sessionId: string,
+  startedBy: RunStarter,
+): string =>
+  startedBy.driver === 'web' && startedBy.sessionId === sessionId
+    ? sessionId
+    : `${sessionId}#${startedBy.driver}`;
 
 /**
  * An approved call in the shape of a model turn that makes it. A run that

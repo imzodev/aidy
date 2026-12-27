@@ -19,6 +19,7 @@ import {
   BarChart3,
   Brain,
   Workflow,
+  ShieldCheck,
 } from 'lucide-solid';
 import { ThemeToggle } from './ThemeToggle';
 import { Wordmark } from './ui/Wordmark';
@@ -26,6 +27,8 @@ import { SessionList } from './SessionList';
 import type { Session, AddonRecord } from '../lib/api';
 import { updateBadgeVisible } from '../stores/update-notice';
 import { usePendingApprovals } from '../lib/workflow-live';
+import { useWaitingApprovals } from '../lib/approvals-live';
+import { ApprovalsDialog } from './ApprovalsDialog';
 import { viewToRouteMap, RoutePaths } from '../lib/router';
 
 // A plain left-click (no modifier keys) is handled as an in-SPA
@@ -138,6 +141,10 @@ function rowClass(active: boolean, collapsed: boolean): string {
 export function Sidebar(props: SidebarProps) {
   // Approval steps waiting on the user, shown as a badge on Workflows.
   const pendingApprovals = usePendingApprovals();
+  // Everything waiting on the user: held tool calls plus those steps.
+  const waitingCalls = useWaitingApprovals();
+  const waitingCount = () => waitingCalls().length + pendingApprovals().length;
+  const [approvalsOpen, setApprovalsOpen] = createSignal(false);
   const [isCreating, setIsCreating] = createSignal(false);
 
   const isMobileViewport = () =>
@@ -198,6 +205,28 @@ export function Sidebar(props: SidebarProps) {
 
         {/* Navigation Sections */}
         <div class="flex-1 overflow-y-auto flex flex-col pb-1">
+          <Show when={waitingCount() > 0}>
+            <button
+              type="button"
+              onClick={() => setApprovalsOpen(true)}
+              class={`mx-2 mb-1 ${rowClass(false, props.isCollapsed)}`}
+              title={`${waitingCount()} waiting for your approval`}
+              aria-label={`${waitingCount()} waiting for your approval`}
+            >
+              <span class="relative flex-shrink-0">
+                <ShieldCheck class="w-[18px] h-[18px]" stroke-width={1.75} />
+                <Show when={props.isCollapsed}>
+                  <span class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-500" />
+                </Show>
+              </span>
+              <Show when={!props.isCollapsed}>
+                <span class="flex-1 text-left">Approvals</span>
+                <span class="min-w-[1.25rem] h-5 px-1.5 rounded-full bg-amber-500 text-white text-[11px] font-semibold flex items-center justify-center">
+                  {waitingCount()}
+                </span>
+              </Show>
+            </button>
+          </Show>
           {/* Chat Item with Plus */}
           <div class="mb-1">
             <Show when={!props.isCollapsed}>
@@ -412,6 +441,18 @@ export function Sidebar(props: SidebarProps) {
           </div>
         </div>
       </aside>
+
+      <ApprovalsDialog
+        isOpen={approvalsOpen()}
+        requests={waitingCalls()}
+        steps={pendingApprovals()}
+        onOpenChat={(id) => {
+          setApprovalsOpen(false);
+          props.onSelectSession(id);
+          if (isMobileViewport()) props.onCollapse();
+        }}
+        onClose={() => setApprovalsOpen(false)}
+      />
     </>
   );
 }

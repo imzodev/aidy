@@ -15,6 +15,7 @@ import * as oauthFlowStateSchema from './schema/oauth-flow-state';
 import * as mcpOAuthCredentialsSchema from './schema/mcp-oauth-credentials';
 import * as toolAuditSchema from './schema/tool-audit';
 import * as runSpansSchema from './schema/run-spans';
+import * as approvalRequestsSchema from './schema/approval-requests';
 
 export type DatabaseSchema = typeof sessionSchema &
   typeof jobSchema &
@@ -25,7 +26,8 @@ export type DatabaseSchema = typeof sessionSchema &
   typeof oauthFlowStateSchema &
   typeof mcpOAuthCredentialsSchema &
   typeof toolAuditSchema &
-  typeof runSpansSchema;
+  typeof runSpansSchema &
+  typeof approvalRequestsSchema;
 export type DatabaseClient = ReturnType<typeof JSON.parse>;
 
 export type DatabaseClientConfig =
@@ -55,6 +57,7 @@ const schema: DatabaseSchema = {
   ...mcpOAuthCredentialsSchema,
   ...toolAuditSchema,
   ...runSpansSchema,
+  ...approvalRequestsSchema,
 };
 
 function initializeSqliteSchema(sqlite: InstanceType<typeof Database>) {
@@ -389,6 +392,22 @@ function initializeSqliteSchema(sqlite: InstanceType<typeof Database>) {
     );
     CREATE INDEX IF NOT EXISTS run_spans_run_idx ON run_spans(run_id, started_at);
     CREATE INDEX IF NOT EXISTS run_spans_started_idx ON run_spans(started_at);
+
+    CREATE TABLE IF NOT EXISTS approval_requests (
+      id TEXT PRIMARY KEY NOT NULL,
+      code INTEGER NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+      payload TEXT NOT NULL,
+      asked_at TEXT,
+      answered_by TEXT,
+      note TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      expires_at TEXT,
+      answered_at TEXT,
+      started_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS approval_requests_status_idx ON approval_requests(status);
 
     CREATE TABLE IF NOT EXISTS session_channels (
       session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -1004,6 +1023,10 @@ export async function createDatabaseClient(
     resolve(drizzleDir, '0023_run_spans.sql'),
     'utf-8',
   );
+  const approvalRequestsMigrationSql = readFileSync(
+    resolve(drizzleDir, '0024_approval_requests.sql'),
+    'utf-8',
+  );
   const mcpOAuthCredentialsMigrationSql = readFileSync(
     resolve(drizzleDir, '0017_mcp_oauth_credentials.sql'),
     'utf-8',
@@ -1023,6 +1046,7 @@ export async function createDatabaseClient(
     await client.query(sessionChannelsMigrationSql);
     await client.query(toolAuditLogMigrationSql);
     await client.query(runSpansMigrationSql);
+    await client.query(approvalRequestsMigrationSql);
     await client.query(mcpOAuthCredentialsMigrationSql);
   } finally {
     client.release();

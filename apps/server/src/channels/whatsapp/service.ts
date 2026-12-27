@@ -242,14 +242,17 @@ export class WhatsAppChannel extends EventEmitter implements IQrChannel {
             workflowTriggers: this.deps.getWorkflowTriggers?.(),
             replyTarget: msg.key.remoteJid!,
             recordRoute: this.deps.recordSessionRoute,
+            approvals: this.deps.getApprovals?.(),
           });
 
           if (reply && this.socket) {
+            const text = await this.checkOutgoing(msg.key.remoteJid!, reply);
             const sent = await this.socket.sendMessage(msg.key.remoteJid!, {
-              text: reply,
+              text,
             });
             // Remember the id so the echo of our own reply is ignored above.
             if (sent?.key?.id) this.sentMessageIds.add(sent.key.id);
+            this.deps.onSent?.(this.id, msg.key.remoteJid!, text);
           }
         } catch (err) {
           this.deps.logger.error(
@@ -261,16 +264,22 @@ export class WhatsAppChannel extends EventEmitter implements IQrChannel {
     });
   }
 
-  async send(target: string, text: string): Promise<boolean> {
+  private async checkOutgoing(jid: string, text: string): Promise<string> {
+    return (await this.deps.beforeSend?.(this.id, jid, text)) ?? text;
+  }
+
+  async send(target: string, message: string): Promise<boolean> {
     if (!this.socket || this.status !== 'connected') return false;
     // A bare phone number ("+52 155 1234 5678") → its chat id.
     const jid = target.includes('@')
       ? target
       : `${target.replace(/\D/g, '')}@s.whatsapp.net`;
     try {
+      const text = await this.checkOutgoing(jid, message);
       const sent = await this.socket.sendMessage(jid, { text });
       // Remember the id so the echo of this message isn't handled as input.
       if (sent?.key?.id) this.sentMessageIds.add(sent.key.id);
+      this.deps.onSent?.(this.id, jid, text);
       return true;
     } catch (err) {
       this.deps.logger.error(

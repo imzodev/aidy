@@ -7,15 +7,17 @@ export const TOOL_AUDIT_EVENTS = [
   'approval_requested',
   'approval_granted',
   'approval_denied',
+  /** Nobody answered in time. */
+  'approval_expired',
   'ran_with_approval',
   'ran_unattended',
   /** The agent is set to run risky tools without asking, in a chat. */
   'ran_auto_allowed',
   /** Covered by one of the agent's "always allow" rules. */
   'ran_allow_rule',
-  /** The person added an "always allow" rule from an approval card. */
+  /** The person added an "always allow" rule when approving. */
   'allow_rule_added',
-  /** The agent is set to refuse risky tools in unattended runs. */
+  /** Refused: by the agent's setting, or because the owner can't be asked. */
   'blocked',
 ] as const;
 

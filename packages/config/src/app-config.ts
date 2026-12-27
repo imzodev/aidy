@@ -335,14 +335,16 @@ export const appAgentConfigSchema = z.object({
   fallbackModels: z.array(z.string().min(1)).max(3).optional(),
   /**
    * Risky-tool approval (mirrors AgentToolApproval in
-   * @aidyagent/shared-types). Absent = ask in chat, allow when unattended.
+   * @aidyagent/shared-types). Absent = ask in chat, allow in the background.
    */
   toolApproval: z
     .object({
       attended: z.enum(['ask', 'allow']).optional(),
-      unattended: z.enum(['allow', 'deny']).optional(),
+      unattended: z.enum(['allow', 'ask', 'deny']).optional(),
       /** "Always allow" rules, e.g. `exec_run(pnpm test *)`. */
       allow: z.array(z.string().min(1).max(300)).max(100).optional(),
+      /** The same, for chats with customers. */
+      customerAllow: z.array(z.string().min(1).max(300)).max(100).optional(),
     })
     .optional(),
   tools: z.array(z.string()).optional(),

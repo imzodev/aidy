@@ -17,6 +17,7 @@ import {
   type AgentIdentity,
   type AgentRunBudget,
   type AgentToolApproval,
+  type AllowRuleList,
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
 
@@ -418,21 +419,25 @@ export class AgentRegistry {
    * other settings. Returns false if the agent is unknown, the rule is too
    * long, or the agent already keeps the most rules allowed.
    */
-  addToolAllowRule(agentId: string, rule: string): boolean {
+  addToolAllowRule(
+    agentId: string,
+    rule: string,
+    list: AllowRuleList = 'allow',
+  ): boolean {
     this.ensureLoaded();
     const current = this.agents.get(agentId)?.toolApproval;
     if (!this.agents.has(agentId)) return false;
-    const allow = current?.allow ?? [];
-    if (allow.includes(rule)) return true;
+    const rules = current?.[list] ?? [];
+    if (rules.includes(rule)) return true;
     if (
       rule.length > ALLOW_RULE_MAX_LENGTH ||
-      allow.length >= AGENT_ALLOW_RULES_MAX
+      rules.length >= AGENT_ALLOW_RULES_MAX
     ) {
       return false;
     }
     this.updateAgentToolApproval(agentId, {
       ...current,
-      allow: [...allow, rule],
+      [list]: [...rules, rule],
     });
     return true;
   }

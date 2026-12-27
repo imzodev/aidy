@@ -235,12 +235,16 @@ export class DiscordChannel extends EventEmitter implements IChannel {
         workflowTriggers: this.deps.getWorkflowTriggers?.(),
         replyTarget: message.channelId,
         recordRoute: this.deps.recordSessionRoute,
+        approvals: this.deps.getApprovals?.(),
+        direct: isDm,
       });
 
       if (reply) {
-        for (const part of splitForDiscord(reply)) {
+        const checked = await this.checkOutgoing(message.channelId, reply);
+        for (const part of splitForDiscord(checked)) {
           await message.reply(part);
         }
+        this.deps.onSent?.(this.id, message.channelId, checked);
       }
     } catch (err) {
       this.deps.logger.error(
@@ -250,14 +254,20 @@ export class DiscordChannel extends EventEmitter implements IChannel {
     }
   }
 
-  async send(target: string, text: string): Promise<boolean> {
+  private async checkOutgoing(target: string, text: string): Promise<string> {
+    return (await this.deps.beforeSend?.(this.id, target, text)) ?? text;
+  }
+
+  async send(target: string, message: string): Promise<boolean> {
     if (!this.client || this.status !== 'connected') return false;
     try {
       const channel = await this.client.channels.fetch(target);
       if (!channel || !('send' in channel) || !channel.isTextBased()) {
         return false;
       }
+      const text = await this.checkOutgoing(target, message);
       for (const part of splitForDiscord(text)) await channel.send(part);
+      this.deps.onSent?.(this.id, target, text);
       return true;
     } catch (err) {
       this.deps.logger.error(

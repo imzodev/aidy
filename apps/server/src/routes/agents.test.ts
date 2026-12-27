@@ -352,6 +352,15 @@ describe('Agent Routes', () => {
       });
     });
 
+    it('keeps the rules for customers apart', async () => {
+      await patch({ allow: ['git_push'], customerAllow: ['channel_send'] });
+      const changed = await patch({ unattended: 'ask', allow: [] });
+      expect(changed.json().toolApproval).toEqual({
+        unattended: 'ask',
+        customerAllow: ['channel_send'],
+      });
+    });
+
     it('removes rules with a shorter list, and everything with null', async () => {
       await patch({ unattended: 'deny', allow: ['git_push'] });
       const removed = await patch({ unattended: 'deny', allow: [] });
@@ -365,8 +374,9 @@ describe('Agent Routes', () => {
     it('rejects invalid values', async () => {
       for (const payload of [
         { attended: 'deny' },
-        { unattended: 'ask' },
+        { unattended: 'maybe' },
         { allow: 'git_push' },
+        { customerAllow: 'git_push' },
         { allow: [''] },
         { allow: [1] },
         { allow: ['x'.repeat(301)] },

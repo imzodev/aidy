@@ -19,6 +19,7 @@ import {
 } from '../mcp/workspace-file-refs';
 import type { BuiltinTool } from '@aidyagent/runtime';
 import {
+  allowRuleListFor,
   checkRunBudget,
   parseFallbackModel,
   parseToolApprovalResponse,
@@ -31,9 +32,13 @@ import {
   resolveToolApproval,
   runBudgetNotice,
   type AgentToolApproval,
+  type HeldCallAnswer,
   type HeldToolCall,
+  type HeldToolRequest,
+  type HoldResult,
   type RunBudgetExceeded,
-  type ToolApprovalMode,
+  type RunDriver,
+  type RunStarter,
   type ToolAuditInput,
 } from '@aidyagent/shared-types';
 import { redactToolArgs } from '../tools/audit-redact.js';
@@ -43,10 +48,13 @@ import {
   ApprovalGrants,
   buildApprovalSpec,
   classifyToolCall,
+  describeCallTitle,
   imitatesApprovalCard,
+  isOwnerOnlyCall,
   matchesAllowRule,
   suggestAllowRule,
 } from '../tools/approval-policy.js';
+import { describeCallArgs } from '../tools/connector-policy.js';
 import type { MediaShareResult } from '../tools/media/share';
 import type { AttachmentService } from '../attachments/service';
 import type {
@@ -85,7 +93,18 @@ import {
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
 import { READ_ONLY_BUILTIN_TOOLS } from '../tools/catalog.js';
-import { approvedCallTurn } from './approved-call.js';
+import {
+  approvalKey,
+  approvedCallId,
+  approvedCallTurn,
+} from './approved-call.js';
+import {
+  OWNER_ONLY_REFUSAL,
+  WAITING_FOR_OWNER_FIRST,
+  blockedByAgentSetting,
+  heldNotice,
+  refusedWithoutOwner,
+} from '../approvals/notices.js';
 import { ToolCallGuard } from './tool-call-guard.js';
 import { findPresetModel } from '../providers/model-limits.js';
 import {
@@ -106,6 +125,10 @@ import {
   findCompactionCut,
   renderTranscript,
 } from './compaction.js';
+
+/** How long a run the server starts waits for the session's current run. */
+const IDLE_WAIT_MAX_MS = 10 * 60 * 1000;
+const IDLE_POLL_MS = 250;
 
 /** Context budget when neither config nor the model says otherwise. */
 const DEFAULT_CONTEXT_BUDGET_TOKENS = 100_000;
@@ -367,6 +390,12 @@ export class SessionMessageService {
   // whole turn — the provider stream and any running tools (issue #376).
   // Key: runId (the WS-level run id the client addresses).
   private readonly inflightRuns = new Map<string, AbortController>();
+  /** Where each active run's chain began. Key: the run's database id. */
+  private readonly runStarters = new Map<string, RunStarter>();
+  /** How many runs are active in each session. */
+  private readonly activeRuns = new Map<string, number>();
+  private readonly holdCall: SessionMessageServiceOptions['holdCall'];
+  private readonly getBackgroundDriver: SessionMessageServiceOptions['getBackgroundDriver'];
 
   constructor(options: SessionMessageServiceOptions) {
     this.providers = options.providers;
@@ -389,6 +418,8 @@ export class SessionMessageService {
     this.codeChecks = options.codeChecks;
     this.checkpoints = options.checkpoints;
     this.getTaskService = options.getTaskService;
+    this.holdCall = options.holdCall;
+    this.getBackgroundDriver = options.getBackgroundDriver;
     this.modelPricing = options.modelPricing;
     this.maxToolRounds = options.maxToolRounds ?? 25;
     this.maxToolOutputChars = options.maxToolOutputChars ?? 24_000;
@@ -1357,6 +1388,7 @@ export class SessionMessageService {
     providerId?: string;
     modelId?: string;
     resumable?: RunResumeKind;
+    driver?: RunDriver;
   }): Promise<
     | { ok: true; assistantMessage: { content: string } }
     | { ok: false; error: { code: string; message: string } }
@@ -1375,6 +1407,7 @@ export class SessionMessageService {
     if (params.modelId !== undefined) streamingInput.modelId = params.modelId;
     if (params.resumable !== undefined)
       streamingInput.resumable = params.resumable;
+    if (params.driver !== undefined) streamingInput.driver = params.driver;
 
     const result = await this.submitMessageStreaming(streamingInput);
 
@@ -1410,6 +1443,8 @@ export class SessionMessageService {
     sessionTitle?: string;
     /** The session whose agent is delegating, to bound invocation chains. */
     parentSessionId?: string;
+    /** The run that is delegating; see SubmitMessageInput. */
+    parentRunId?: string;
   }): Promise<
     | {
         ok: true;
@@ -1487,6 +1522,9 @@ export class SessionMessageService {
         content,
         agentId,
         origin: 'agent',
+        ...(params.parentRunId !== undefined && {
+          parentRunId: params.parentRunId,
+        }),
         onStreamEvent: () => {},
       });
       if (depth > 0) {
@@ -1519,7 +1557,59 @@ export class SessionMessageService {
   async submitMessageStreaming(
     input: SubmitMessageStreamingInput,
   ): Promise<SubmitMessageResult> {
+    const { sessionId } = input;
+    this.activeRuns.set(sessionId, (this.activeRuns.get(sessionId) ?? 0) + 1);
+    try {
+      return await this.runMessage(input);
+    } finally {
+      const left = (this.activeRuns.get(sessionId) ?? 1) - 1;
+      if (left > 0) this.activeRuns.set(sessionId, left);
+      else this.activeRuns.delete(sessionId);
+    }
+  }
+
+  /**
+   * Resolves once no run is active in the session, or after `timeoutMs`. For
+   * runs the server starts by itself, so their steps don't mix with a reply
+   * that is being written.
+   */
+  async waitUntilIdle(
+    sessionId: string,
+    timeoutMs = IDLE_WAIT_MAX_MS,
+  ): Promise<void> {
+    const until = Date.now() + timeoutMs;
+    while (this.activeRuns.has(sessionId) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, IDLE_POLL_MS));
+    }
+  }
+
+  /** Lets approved page interaction run in this session for a few minutes. */
+  openBrowserWindow(sessionId: string, startedBy: RunStarter): void {
+    this.approvalGrants.openBrowserWindow(approvalKey(sessionId, startedBy));
+  }
+
+  private async backgroundDriver(sessionId: string): Promise<RunDriver> {
+    if (!this.getBackgroundDriver) return 'automation';
+    try {
+      return await this.getBackgroundDriver(sessionId);
+    } catch (err) {
+      this.logger?.warn(
+        { err, sessionId },
+        'Could not tell who is behind a run',
+      );
+      return 'customer_chat';
+    }
+  }
+
+  private async runMessage(
+    input: SubmitMessageStreamingInput,
+  ): Promise<SubmitMessageResult> {
     const { onStreamEvent } = input;
+    // Read first: the run handing over the work may end before this one starts.
+    const inherited =
+      input.parentRunId !== undefined
+        ? this.runStarters.get(input.parentRunId)
+        : undefined;
 
     // 1. Validate session exists
     const session = await this.getSession(input.sessionId);
@@ -1686,6 +1776,23 @@ export class SessionMessageService {
       providerEntry?.defaultModel ??
       'default';
     const agentId = resolvedAgentId ?? 'default';
+    if (input.approvedCall) approved = { agentId, call: input.approvedCall };
+    const startedBy: RunStarter = inherited ??
+      input.startedBy ?? {
+        driver:
+          input.driver ??
+          (input.attended === true
+            ? 'web'
+            : input.parentRunId !== undefined
+              ? // Handed over by a run that is gone, so it could be anyone's.
+                'customer_chat'
+              : await this.backgroundDriver(input.sessionId)),
+        sessionId: input.sessionId,
+        agentId,
+        ...(input.approvalMode !== undefined && {
+          approvalMode: input.approvalMode,
+        }),
+      };
 
     const runMetadata = {
       ...(input.resumable !== undefined && {
@@ -1695,6 +1802,7 @@ export class SessionMessageService {
           ...(input.approvalMode !== undefined && {
             approvalMode: input.approvalMode,
           }),
+          startedBy,
         },
       }),
       ...(input.resumeOf !== undefined && { resumeOf: input.resumeOf }),
@@ -1709,6 +1817,8 @@ export class SessionMessageService {
 
     // 4. Mark run as running
     await this.markRunRunning(run.id, run.sessionId);
+
+    this.runStarters.set(run.id, startedBy);
 
     // Run-level AbortController: a user "Stop agent" aborts this, which cancels
     // the provider stream and any tool running under this run (issue #376).
@@ -2278,7 +2388,7 @@ export class SessionMessageService {
             ? approved.call
             : undefined;
         const stream = replayed
-          ? approvedCallTurn(replayed, `approved_${run.id}`)
+          ? approvedCallTurn(replayed, approvedCallId(run.id))
           : this.providers.invocation.invokeStream(modelRequest, invokeOptions);
 
         for await (const event of stream) {
@@ -2487,6 +2597,10 @@ export class SessionMessageService {
               : {}),
           } as Message);
 
+          // Set when a call has to wait for the owner in their own chat: the
+          // question becomes the reply and the run ends there.
+          let ownerQuestion: string | undefined;
+
           // Runs one call and returns what to persist; persisting happens
           // below, in call order, so a turn's calls can execute concurrently.
           const executeToolCall = async (tc: LocalToolCall) => {
@@ -2558,16 +2672,17 @@ export class SessionMessageService {
             // Risky calls are held for approval before they can run. The held
             // call is answered by a stand-in tool, so it takes the same suspend
             // path as render_ui.
-            const gate = this.gateToolCall(
-              input.sessionId,
+            const gate = this.gateToolCall({
+              sessionId: input.sessionId,
               agentId,
-              currentAgent?.toolApproval,
-              tc,
-              realBuiltinTool !== undefined || tc.name.includes('::'),
-              input.attended !== true,
-              input.approvalMode,
-              finalReasoningContent,
-            );
+              setting: currentAgent?.toolApproval,
+              call: tc,
+              callable: realBuiltinTool !== undefined || tc.name.includes('::'),
+              startedBy,
+              approvedByOwner:
+                replayed !== undefined && input.approvedCall !== undefined,
+              reasoningContent: finalReasoningContent,
+            });
             const builtinTool = gate ?? realBuiltinTool;
             if (builtinTool) {
               // Register an AbortController so the user can cancel this tool
@@ -2618,6 +2733,7 @@ export class SessionMessageService {
                 .execute(tc.arguments, {
                   agentId,
                   sessionId: input.sessionId,
+                  runId: run.id,
                   signal: controller.signal,
                   onOutput: (chunk) =>
                     onStreamEvent({
@@ -2812,6 +2928,10 @@ export class SessionMessageService {
                 } catch {
                   // Not INTERRUPT_CHOICES JSON — fall through to normal handling
                 }
+              }
+
+              if (gate !== undefined && builtinResult.ok) {
+                ownerQuestion = (builtinResult as HeldCallAnswer).endRunWith;
               }
 
               if (!builtinResult.ok) {
@@ -3097,8 +3217,18 @@ export class SessionMessageService {
           }
 
           for (const [index, tc] of toolCalls.entries()) {
-            const execution = await (pending?.[index] ??
-              runToolCall(tc, index));
+            // Calls that already started side by side keep their own result.
+            const execution =
+              ownerQuestion === undefined || pending !== undefined
+                ? await (pending?.[index] ?? runToolCall(tc, index))
+                : {
+                    interrupt: undefined,
+                    toolContent: WAITING_FOR_OWNER_FIRST,
+                    toolIsError: true,
+                    absolutePathFromTool: undefined,
+                    mediaShareFromTool: undefined,
+                    persistedImages: [] as PersistedImage[],
+                  };
             if (execution.interrupt) return execution.interrupt;
             const {
               toolContent,
@@ -3222,6 +3352,13 @@ export class SessionMessageService {
               }
             }
           }
+          if (ownerQuestion !== undefined) {
+            accumulatedContent = ownerQuestion;
+            finalReasoningContent = undefined;
+            finalFinishReason = 'stop';
+            onStreamEvent({ type: 'delta', content: ownerQuestion });
+            break;
+          }
           // Continue loop for next model turn
           continue;
         }
@@ -3257,9 +3394,8 @@ export class SessionMessageService {
                   input.sessionId,
                   agentId,
                   agent?.toolApproval,
-                  input.attended === true,
+                  startedBy,
                   codeChecksKey(commands),
-                  input.approvalMode,
                 );
           const recordTurn = async (callId: string) => {
             // The finishing text plus a code_check call, so the history
@@ -3496,6 +3632,7 @@ export class SessionMessageService {
     } finally {
       if (heartbeat) clearInterval(heartbeat);
       if (input.runId) this.inflightRuns.delete(input.runId);
+      this.runStarters.delete(run.id);
     }
   }
 
@@ -3682,18 +3819,17 @@ export class SessionMessageService {
     sessionId: string,
     agentId: string,
     approvalSetting: AgentToolApproval | undefined,
-    attended: boolean,
+    startedBy: RunStarter,
     key: string,
-    chatMode: ToolApprovalMode | undefined,
   ): 'run' | 'ask' | 'deny' {
-    const decision = resolveToolApproval(approvalSetting, attended, chatMode);
+    const { driver, approvalMode } = startedBy;
+    const decision = resolveToolApproval(approvalSetting, driver, approvalMode);
     if (decision === 'allow') return 'run';
-    if (matchesAllowRule(approvalSetting?.allow, CODE_CHECK_TOOL, {})) {
-      return 'run';
-    }
+    const rules = approvalSetting?.[allowRuleListFor(driver)];
+    if (matchesAllowRule(rules, CODE_CHECK_TOOL, {})) return 'run';
     if (decision === 'deny') return 'deny';
     return this.approvalGrants.consume(
-      sessionId,
+      approvalKey(sessionId, startedBy),
       agentId,
       CODE_CHECK_TOOL,
       { checks: key },
@@ -3705,31 +3841,52 @@ export class SessionMessageService {
 
   /**
    * Applies the agent's approval setting to a risky call. Returns a stand-in
-   * tool when the call must not run yet: it asks the person (interrupt card)
-   * or refuses (unattended runs of an agent set to deny). Returns undefined
-   * when the call may run: it needs no approval, an approval covers it (used
-   * up here), the agent or the chat's mode allows it, or one of the agent's
-   * "always allow" rules covers it. Unattended runs default to allow so
-   * existing automations keep working; nobody can answer a card.
+   * tool when the call must not run yet, or undefined when it may: it needs no
+   * approval, an approval covers it (used up here), or the agent, the chat's
+   * mode or an "always allow" rule allows it.
+   *
+   * The stand-in shows a card when the person is in this very chat, and
+   * otherwise holds the call and asks the owner (see `askOwner`).
    */
-  private gateToolCall(
-    sessionId: string,
-    agentId: string,
-    approvalSetting: AgentToolApproval | undefined,
-    tc: { name: string; arguments: Record<string, unknown> },
-    callable: boolean,
-    unattended: boolean,
-    chatMode: ToolApprovalMode | undefined,
-    reasoningContent: string | undefined,
-  ): BuiltinTool | undefined {
-    if (!callable) return undefined;
-    const policy = classifyToolCall(tc.name, this.hasReadOnlyHint(tc.name));
+  private gateToolCall(params: {
+    sessionId: string;
+    agentId: string;
+    setting: AgentToolApproval | undefined;
+    call: { name: string; arguments: Record<string, unknown> };
+    callable: boolean;
+    startedBy: RunStarter;
+    /** The first call of a run that answers an approval. */
+    approvedByOwner: boolean;
+    reasoningContent: string | undefined;
+  }): BuiltinTool | undefined {
+    const { sessionId, agentId, setting, call, startedBy } = params;
+    const { driver } = startedBy;
+    if (!params.callable) return undefined;
+    const standIn = (execute: BuiltinTool['execute']): BuiltinTool => ({
+      name: call.name,
+      description: 'Approval gate',
+      parameters: { type: 'object', properties: {} },
+      execute,
+    });
+    const refuse = (error: string): BuiltinTool =>
+      standIn(async () => ({ ok: false as const, error }));
+    if (isOwnerOnlyCall(call.name, driver)) return refuse(OWNER_ONLY_REFUSAL);
+
+    const policy = classifyToolCall(
+      call.name,
+      this.hasReadOnlyHint(call.name),
+      driver,
+    );
     if (policy.mode === 'allow') return undefined;
     // A code check is approved for the commands it would run, not for the
     // model's arguments: the same commands then run without asking again.
-    let gateArgs = tc.arguments;
-    if (tc.name === CODE_CHECK_TOOL && this.codeChecks) {
-      const key = this.codeChecks.approvalKey(agentId, sessionId, tc.arguments);
+    let gateArgs = call.arguments;
+    if (call.name === CODE_CHECK_TOOL && this.codeChecks) {
+      const key = this.codeChecks.approvalKey(
+        agentId,
+        sessionId,
+        call.arguments,
+      );
       if (!key) return undefined;
       gateArgs = { checks: key };
     }
@@ -3737,18 +3894,18 @@ export class SessionMessageService {
       this.recordToolAudit?.({
         sessionId,
         agentId,
-        toolName: tc.name,
+        toolName: call.name,
         event,
-        args: redactToolArgs(tc.name, gateArgs),
+        args: redactToolArgs(call.name, gateArgs),
       });
     // First, so an approval is used up even when "always allow" was picked or
     // the chat was switched to auto: it must not cover a second call later.
     if (
-      !unattended &&
+      params.approvedByOwner ||
       this.approvalGrants.consume(
-        sessionId,
+        approvalKey(sessionId, startedBy),
         agentId,
-        tc.name,
+        call.name,
         gateArgs,
         policy.scope,
       )
@@ -3757,58 +3914,99 @@ export class SessionMessageService {
       return undefined;
     }
     const decision = resolveToolApproval(
-      approvalSetting,
-      !unattended,
-      chatMode,
+      setting,
+      driver,
+      startedBy.approvalMode,
     );
     if (decision === 'allow') {
-      audit(unattended ? 'ran_unattended' : 'ran_auto_allowed');
+      audit(driver === 'automation' ? 'ran_unattended' : 'ran_auto_allowed');
       return undefined;
     }
-    // "Always allow" holds in every run, including unattended ones set to deny.
-    if (matchesAllowRule(approvalSetting?.allow, tc.name, gateArgs)) {
+    // "Always allow" holds even where risky calls are otherwise blocked.
+    const rules = setting?.[allowRuleListFor(driver)];
+    if (matchesAllowRule(rules, call.name, gateArgs)) {
       audit('ran_allow_rule');
       return undefined;
     }
-    const standIn = (execute: BuiltinTool['execute']): BuiltinTool => ({
-      name: tc.name,
-      description: 'Approval gate',
-      parameters: { type: 'object', properties: {} },
-      execute,
-    });
     if (decision === 'deny') {
       audit('blocked');
+      return refuse(blockedByAgentSetting(call.name));
+    }
+
+    const allowRule = suggestAllowRule(call.name, gateArgs);
+    const heldCall: HeldToolCall = {
+      name: call.name,
+      arguments: call.arguments,
+      ...(params.reasoningContent !== undefined && {
+        reasoningContent: params.reasoningContent,
+      }),
+    };
+    if (driver === 'web' && startedBy.sessionId === sessionId) {
+      const grant = this.approvalGrants.request(
+        sessionId,
+        agentId,
+        call.name,
+        gateArgs,
+        policy.scope,
+        {
+          ...(allowRule !== undefined && { allowRule }),
+          // The page may have changed by the time a click is approved, so the
+          // model looks again instead.
+          ...(policy.scope !== 'browser' && { heldCall }),
+        },
+      );
+      audit('approval_requested');
+      const ui = buildApprovalSpec(grant, call.name, gateArgs);
       return standIn(async () => ({
-        ok: false as const,
-        error: `Blocked: "${tc.name}" is not allowed for this agent when no one is in the chat to approve it. Do not retry; tell the user what you wanted to do instead.`,
+        ok: true as const,
+        content: JSON.stringify({ _type: 'INTERRUPT_UI', ui }),
       }));
     }
-    const allowRule = suggestAllowRule(tc.name, gateArgs);
-    const grant = this.approvalGrants.request(
-      sessionId,
-      agentId,
-      tc.name,
-      gateArgs,
-      policy.scope,
-      {
+
+    return standIn(async () => {
+      const held = await this.askOwner({
+        kind: 'tool',
+        sessionId,
+        agentId,
+        call: heldCall,
+        scope: policy.scope,
+        startedBy,
+        title: describeCallTitle(call.name),
+        details: describeCallArgs(gateArgs),
         ...(allowRule !== undefined && { allowRule }),
-        // The page may have changed by the time a click is approved, so the
-        // model looks again instead.
-        ...(policy.scope !== 'browser' && {
-          heldCall: {
-            name: tc.name,
-            arguments: tc.arguments,
-            ...(reasoningContent !== undefined && { reasoningContent }),
-          },
-        }),
-      },
-    );
-    audit('approval_requested');
-    const ui = buildApprovalSpec(grant, tc.name, gateArgs);
-    return standIn(async () => ({
-      ok: true as const,
-      content: JSON.stringify({ _type: 'INTERRUPT_UI', ui }),
-    }));
+      });
+      if (!held.ok) {
+        audit('blocked');
+        return {
+          ok: false as const,
+          error: refusedWithoutOwner(held.reason, driver),
+        };
+      }
+      audit('approval_requested');
+      const answer: HeldCallAnswer = {
+        ok: true,
+        content: heldNotice(held.code, startedBy, sessionId),
+        // The owner is in this very chat: the question is the reply.
+        ...(driver === 'owner_chat' &&
+          startedBy.sessionId === sessionId && { endRunWith: held.question }),
+      };
+      return answer;
+    });
+  }
+
+  private async askOwner(
+    request: Omit<HeldToolRequest, 'askedBy'>,
+  ): Promise<HoldResult> {
+    if (!this.holdCall) return { ok: false, reason: 'unreachable' };
+    try {
+      return await this.holdCall(request);
+    } catch (err) {
+      this.logger?.error(
+        { err, sessionId: request.sessionId, toolName: request.call.name },
+        'Could not hold a call for approval; refusing it',
+      );
+      return { ok: false, reason: 'unreachable' };
+    }
   }
 
   /**

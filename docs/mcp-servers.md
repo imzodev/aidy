@@ -28,7 +28,7 @@ A server whose secret is unset sits in "Awaiting configuration" instead of tryin
 
 ## When a connector asks first
 
-In a chat, an agent asks before a connector call that sends, pays, publishes, changes or deletes something. The card shows the service, the action and its arguments, and approving it runs exactly that call. Looking things up doesn't ask. Neither does creating a draft.
+An agent asks before a connector call that sends, pays, publishes, changes or deletes something. The card shows the service, the action and its arguments, and approving it runs exactly that call. Looking things up doesn't ask. Neither does creating a draft.
 
 Aidy decides from the tool's name:
 
@@ -40,7 +40,9 @@ The preinstalled Sequential Thinking, Time, Context7, Brave Search and Tavily se
 
 **Always allow** isn't offered for tools that move money or delete things, nor for tools that can do anything the service can, such as Stripe's `stripe_api_write` or a tool that runs SQL.
 
-Pulses, tasks, workflows and messages from chat channels don't ask, because there is nobody to answer the card. To stop connector actions there, set **In background runs** to **Block** on the agent's page. See [Approving risky actions](./agents.md#approving-risky-actions).
+In a customer's WhatsApp chat the question goes to you, and you can [answer from WhatsApp](./assistant.md#approving-from-whatsapp). For something routine, such as a booking agent creating calendar events, answer "always" the first time.
+
+Pulses, tasks and workflows don't ask unless you set **In background runs** to **Ask me by message** or **Block** on the agent's page. See [Approving risky actions](./agents.md#approving-risky-actions).
 
 ## Setting API keys
 

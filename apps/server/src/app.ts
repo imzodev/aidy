@@ -55,6 +55,7 @@ import { pulseRoutes } from './routes/pulses';
 import { workspaceRoutes } from './routes/workspace';
 import { logRoutes } from './routes/logs';
 import { toolAuditRoutes } from './routes/tool-audit';
+import { approvalRoutes } from './routes/approvals';
 import { createMcpRoutesPlugin } from './routes/mcp';
 import { addonRoutes } from './routes/addons';
 import { addonProxyRoutes } from './addons/proxy-routes';
@@ -73,6 +74,7 @@ import {
 } from './routes/workflow-triggers';
 import { WorkflowTriggerService } from './tasks/triggers/service';
 import { AssistantService } from './assistant/service';
+import { ApprovalService } from './approvals/service.js';
 import { MemoryLearningService } from './memory/learning-service.js';
 import { collectBriefingFacts } from './assistant/briefing';
 import { syncBriefing } from './assistant/briefing-sync';
@@ -112,6 +114,7 @@ import { createAppConfigService } from './config/service';
 import { websocketGatewayPlugin, type WebSocketGateway } from './websocket';
 import {
   GITHUB_TOKEN_SECRET,
+  APPROVALS_UPDATED_EVENT,
   WORKFLOW_UPDATED_EVENT,
   type WorkflowUpdatedPayload,
 } from '@aidyagent/shared-types';
@@ -133,6 +136,7 @@ import {
 } from './channels/index.js';
 import { PulseService } from './pulses/service.js';
 import { channelRoutes } from './routes/channels.js';
+import type { ChannelApprovals } from './channels/message-handler.js';
 import path from 'node:path';
 import { access } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -438,6 +442,10 @@ export async function buildApp() {
     );
   };
 
+  // Asks the owner about risky calls outside the web chat. Needs the database
+  // and the channels, so it is created below; without it they are refused.
+  let approvalService: ApprovalService | undefined;
+
   const checkpointService = new CheckpointService(
     path.join(env.AIDY_HOME, 'checkpoints'),
     workspaceService,
@@ -541,6 +549,13 @@ export async function buildApp() {
       : {}),
     // Built later, once the DB is up; read when a plan is sent to a task.
     getTaskService: () => taskService,
+    holdCall: async (request) =>
+      (await approvalService?.hold(request)) ?? {
+        ok: false,
+        reason: 'unreachable',
+      },
+    getBackgroundDriver: async (sessionId) =>
+      (await assistantRef.current?.backgroundDriver(sessionId)) ?? 'automation',
     codeChecks: codeCheckService,
     checkpoints: checkpointService,
     ...(dbAdapter
@@ -619,6 +634,11 @@ export async function buildApp() {
     authBaseDir: path.join(env.AIDY_HOME, 'channels'),
     logger: pinoLog,
     getWorkflowTriggers: () => workflowTriggerService,
+    getApprovals: () => channelApprovals,
+    beforeSend: async (channelId: string, target: string, text: string) =>
+      (await approvalService?.checkOutgoing(channelId, target, text)) ?? text,
+    onSent: (channelId: string, target: string, text: string) =>
+      approvalService?.noteSent(channelId, target, text),
     ...(dbAdapter
       ? {
           recordSessionRoute: (
@@ -648,10 +668,44 @@ export async function buildApp() {
     sendToChannel: async (channelId, target, text) =>
       (await channelRegistry.get(channelId)?.send?.(target, text)) ?? false,
     getBriefingFacts: () => briefingFacts(),
+    ...(dbAdapter
+      ? {
+          askAboutStep: async (step) => approvalService?.askAboutStep(step),
+        }
+      : {}),
     logger: createLogger('Assistant'),
   });
   assistantRef.current = assistant;
   assistant.start();
+  const channelApprovals: ChannelApprovals = {
+    handleAnswer: async (message) =>
+      (await approvalService?.handleChannelMessage(message)) ?? null,
+    driverOf: (message) => assistant.chatDriver(message),
+  };
+  if (dbAdapter) {
+    approvalService = new ApprovalService({
+      store: dbAdapter.repositories.approvalRequests,
+      sessions: sessionService,
+      sessionChannels: dbAdapter.repositories.sessionChannels,
+      assistant,
+      agents: agentRegistry,
+      runEvents,
+      getTaskService: () => taskService,
+      recordToolAudit: (entry) => {
+        void dbAdapter.repositories.toolAudit.append(entry).catch((err) => {
+          pinoLog.warn({ err }, 'Failed to write tool audit entry');
+        });
+      },
+      onChange: () =>
+        wsGateway?.connectionManager.broadcastAuthenticated({
+          id: randomUUID(),
+          type: APPROVALS_UPDATED_EVENT,
+          timestamp: new Date().toISOString(),
+          payload: {},
+        }),
+      logger: createLogger('Approvals'),
+    });
+  }
 
   const memoryLearning = dbAdapter
     ? new MemoryLearningService({
@@ -1010,6 +1064,12 @@ export async function buildApp() {
         await api.register(toolAuditRoutes, {
           authMiddleware,
           store: dbAdapter.repositories.toolAudit,
+        });
+      }
+      if (approvalService) {
+        await api.register(approvalRoutes, {
+          authMiddleware,
+          approvals: approvalService,
         });
       }
 
@@ -1466,6 +1526,7 @@ export async function buildApp() {
         5 * 60 * 1000,
       );
       log.info('Stuck run reaper started (every 5 minutes)');
+      approvalService?.start();
     }
 
     // Auto-connect MCP servers from config — non-blocking. These are
@@ -1526,6 +1587,7 @@ export async function buildApp() {
   // Clean up on close
   app.addHook('onClose', async () => {
     memoryLearning?.stop();
+    approvalService?.stop();
     await lspService.stopAll();
     await bootstrapAdmin?.stopAutoRenew();
     await backupJobs?.dispose();

@@ -1,6 +1,8 @@
 # Connector approvals and approving from WhatsApp
 
-Status: approved, 2026-12-27. Steps 0, 1 and 2 are done; the rest is not built yet.
+Status: built, 2026-12-27. Steps 0 and 1 were pull requests of their own (#618,
+#619); steps 2 to 5 are in #620. What changed while building is under
+[Changes to the plan](#changes-to-the-plan).
 
 ## Goal
 
@@ -10,9 +12,9 @@ Status: approved, 2026-12-27. Steps 0, 1 and 2 are done; the rest is not built y
    the request.
 3. What runs is exactly what the owner was shown, once.
 
-## What happens today
+## What happened before
 
-| Situation                                                             | Today                                                             | Where                                                                                                                   |
+| Situation                                                             | Before                                                            | Where                                                                                                                   |
 | --------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Connector call (Gmail send, Stripe refund)                            | Never asks                                                        | `classifyToolCall` in `apps/server/src/tools/approval-policy.ts` returns `allow` for every MCP tool except browser ones |
 | Shell, delete, push or browser action from a WhatsApp or Discord chat | Runs without asking                                               | Channel messages don't set `attended`; the unattended default is `allow`                                                |
@@ -128,9 +130,30 @@ Reply "yes 42", "no 42", or "always 42".
   single lines, below the server's own wording.
 - Cut-off arguments always say how much is hidden.
 
+## Changes to the plan
+
+- **Two lists of "always" rules.** `allow` covers the owner's own chats and
+  automations, and `customerAllow` covers customer chats. With one list, a rule
+  the owner added in the web chat would have let a stranger trigger the action.
+- **The table is called `approval_requests`**, since it also holds workflow
+  steps, so that they can be answered by number.
+- **Numbers start at 101** and are never reused. With one or two digits, a
+  "no 2, please" in a chat could be taken for an answer.
+- **The whole message has to be the answer.** "yes 101 but change the subject"
+  goes to the agent.
+- **Reminders and follow-ups** in a customer's chat count as that chat, not as
+  automations, or a customer could have an action done "in five minutes".
+- **An agent can't imitate the question.** In messages to the owner, the number
+  of a waiting request is taken out of phrases like "reply yes 101".
+- **Helper agents:** a request from an agent working for a web chat shows in
+  that chat and isn't sent by message.
+- **Discord direct messages** can be used to answer, since only the owner can
+  write in that chat. Servers and groups can't.
+- **Quiet hours:** questions wait in the database and are sent when they end.
+
 ## Steps
 
-One pull request each, in this order.
+In this order.
 
 ### 0. Merge the approval modes work
 
@@ -166,11 +189,9 @@ subject and body, and searching Gmail doesn't ask.
 - `sessions/types.ts`, `sessions/service.ts`: replace the `attended` checks in
   the gate with the driver, and inherit it in `dispatchAgent` and
   `tools/sessions/send.ts`.
-- `packages/db`: `tool_approvals` table, migration `0024`, for both SQLite and
+- `packages/db`: `approval_requests` table, migration `0024`, for both SQLite and
   Postgres.
 - `agents/schema.ts`, `packages/config`: `ask` as an option for automations.
-- Until step 4 ships, a risky call in a customer chat is refused and the owner
-  is told.
 
 **Done when** a customer's WhatsApp message can't cause a shell command or a
 connector action, directly or through another agent or a task.
@@ -220,8 +241,8 @@ told. A restart between question and answer changes nothing.
 
 ## Not included
 
-- Discord answers, until the owner can be identified by user rather than by
-  channel. Requests from Discord chats still go to the owner's WhatsApp.
+- Answers from a Discord server, until the owner can be identified by user
+  rather than by channel.
 - Spending limits ("allow refunds under $20").
 - WhatsApp buttons and reactions as answers.
 - Pausing a workflow step mid-run until a held call is approved. Use an approval

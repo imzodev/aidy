@@ -163,6 +163,18 @@ export function AssistantTab(props: AssistantTabProps) {
             />
           </label>
         </div>
+        <Show
+          when={
+            (channels()?.length ?? 0) > 0 &&
+            !(owner().channelId && owner().contact)
+          }
+        >
+          <p class="rounded-lg bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+            Set where to reach you and your number. Until then, actions that
+            need your approval in a customer's chat (sending an email, creating
+            an event…) are refused, because Aidy can't ask you.
+          </p>
+        </Show>
         <div>
           <label
             for="assistant-timezone"

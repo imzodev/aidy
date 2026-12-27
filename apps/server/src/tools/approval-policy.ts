@@ -6,6 +6,7 @@ import {
   TOOL_APPROVAL_TTL_MS,
   TOOL_APPROVAL_UI_PREFIX,
   describeAllowRule,
+  type RunDriver,
   type ToolApprovalClass,
   type ToolApprovalGrant,
   type UiSpec,
@@ -13,7 +14,7 @@ import {
 import {
   connectorAllowsRule,
   connectorNeedsApproval,
-  describeConnectorArgs,
+  describeCallArgs,
   describeConnectorCall,
 } from './connector-policy.js';
 
@@ -29,6 +30,22 @@ const NATIVE_ASK = new Set([
   'channel_send',
   'git_push',
 ]);
+
+/**
+ * Also held in a chat with a customer: they start work that runs later without
+ * asking, or change what Aidy does. Otherwise a customer could get an action
+ * done through a task, a pulse or a new agent.
+ */
+const CUSTOMER_ASK =
+  /^(tasks|task_schedules|pulses|workflow|addon|skill|agents?)_(\w+_)?(create|update|delete|execute|trigger|resume|pause|run|graph|template|appearance)$/;
+
+/** Reports the person's decision; a customer or an automation has none. */
+const OWNER_ONLY = new Set(['workflow_approval_resolve']);
+
+/** A tool that only works when the owner is the one in the chat. */
+export const isOwnerOnlyCall = (toolName: string, driver: RunDriver): boolean =>
+  OWNER_ONLY.has(toolName) &&
+  (driver === 'customer_chat' || driver === 'automation');
 
 /** Browser tools that click, type or otherwise change a page. */
 const BROWSER_INTERACT = new Set([
@@ -63,8 +80,12 @@ const isConnectorTool = (toolName: string): boolean =>
 export function classifyToolCall(
   toolName: string,
   readOnlyHint = false,
+  driver: RunDriver = 'web',
 ): ToolApprovalClass {
   if (NATIVE_ASK.has(toolName)) return { mode: 'ask', scope: 'call' };
+  if (driver === 'customer_chat' && CUSTOMER_ASK.test(toolName)) {
+    return { mode: 'ask', scope: 'call' };
+  }
   // Linters and test runners execute the repo's own code.
   if (toolName === 'code_check') return { mode: 'ask', scope: 'checks' };
   const bare = bareToolName(toolName);
@@ -181,6 +202,9 @@ export function suggestAllowRule(
   toolName: string,
   args: Record<string, unknown>,
 ): string | undefined {
+  if (CUSTOMER_ASK.test(toolName)) {
+    return toolName.endsWith('_delete') ? undefined : toolName;
+  }
   const policy = classifyToolCall(toolName);
   if (policy.mode === 'allow') return undefined;
   if (toolName === 'exec_run') {
@@ -292,6 +316,24 @@ export function describeToolCall(
   return `Browser action "${bare}"${target ? ` on "${clip(target, 120)}"` : ''}`;
 }
 
+const NATIVE_TITLES: Record<string, string> = {
+  exec_run: 'Run a shell command',
+  code_check: "Run the project's own checks",
+  workspace_delete: 'Delete from the workspace',
+  git_push: 'Push to a git remote',
+  channel_send: 'Send a message through a channel',
+};
+
+/**
+ * What a call does, using none of its arguments: they can hold text a stranger
+ * wrote, which must not end up in the server's own wording.
+ */
+export function describeCallTitle(toolName: string): string {
+  if (isConnectorTool(toolName)) return describeConnectorCall(toolName);
+  const words = bareToolName(toolName).replace(/[^A-Za-z0-9]+/g, ' ');
+  return NATIVE_TITLES[toolName] ?? `Use ${words.trim()}`;
+}
+
 /**
  * The card shown to the person. Its id carries the grant id, which comes back
  * in their answer.
@@ -302,7 +344,7 @@ export function buildApprovalSpec(
   args: Record<string, unknown>,
 ): UiSpec {
   const what = describeToolCall(toolName, args);
-  const details = isConnectorTool(toolName) ? describeConnectorArgs(args) : '';
+  const details = isConnectorTool(toolName) ? describeCallArgs(args) : '';
   const scopeNote =
     grant.scope === 'browser'
       ? 'Approving lets the agent interact with pages in the browser for about 10 minutes.'
@@ -411,10 +453,15 @@ export class ApprovalGrants {
       grant.expiresAt = this.now() + CHECKS_APPROVAL_WINDOW_MS;
     }
     if (grant.scope === 'browser') {
-      this.browserUntil.set(sessionId, this.now() + BROWSER_APPROVAL_WINDOW_MS);
+      this.openBrowserWindow(sessionId);
       this.grants.delete(grantId);
     }
     return grant;
+  }
+
+  /** Lets a session interact with pages for a few minutes. */
+  openBrowserWindow(sessionId: string): void {
+    this.browserUntil.set(sessionId, this.now() + BROWSER_APPROVAL_WINDOW_MS);
   }
 
   /**

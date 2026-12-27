@@ -4,6 +4,7 @@ read_when:
   - You want Aidy to message you (WhatsApp) without being asked first
   - You want a morning briefing, or to be told when something needs you
   - You want agents to remind you or follow up later in a conversation
+  - You want to approve what agents do from WhatsApp
 title: 'Assistant'
 ---
 
@@ -15,8 +16,34 @@ Aidy can reach out to you, not just answer. Tell it once who you are and where t
 
 - **Name** and **where to reach you**: a connected [channel](./channels.md) (e.g. your WhatsApp channel) and your number with country code. Agents use this to tell you apart from your customers — in a WhatsApp conversation they know whether they're talking to you or to a contact of the business, and behave accordingly.
 - **Timezone** — schedules ("every day at 9:00"), reminders and what agents think "now" is all use it. Until it's set, everything is in UTC, which is how schedules always behaved. Every agent's instructions include the current date, time and timezone.
-- **Quiet hours** — messages to you are held until they end (an agent can mark something urgent to send it anyway). Held messages are kept in memory, so a restart during quiet hours drops them.
-- **Tell me when a workflow needs my approval or fails** — on by default. With it on, the approval message goes to you, not to the customer chat that started a [message-triggered workflow](./tasks.md#triggers-starting-a-workflow-by-itself).
+- **Quiet hours** — messages to you are held until they end (an agent can mark something urgent to send it anyway). Held messages are kept in memory, so a restart during quiet hours drops them. Approval questions are the exception: they are still sent afterwards.
+- **Tell me when a workflow needs my approval or fails** — on by default. You can approve or reject [by replying](#approving-from-whatsapp). With it on, the approval message goes to you, not to the customer chat that started a [message-triggered workflow](./tasks.md#triggers-starting-a-workflow-by-itself).
+
+## Approving from WhatsApp
+
+When an agent wants to do something [risky](./agents.md#approving-risky-actions) in a customer's chat, such as sending an email, Aidy asks you first:
+
+```text
+🔐 Support wants to use Gmail: send message
+Asked for by: customer +5215512345678
+
+> to: ana@example.com
+> body: Hi Ana, here is the quote we talked about…
+
+Reply "yes 101" to allow it once or "no 101" to refuse.
+"always 101" also stops asking for gmail: send message, for any customer.
+```
+
+- **Answers** are "yes", "sí", "ok", "no", "always" or "siempre" with the number, and nothing else. After "no 101" you can add a reason, which the agent gets. Any other message goes to the agent as usual.
+- **The number can be left out** only if one request is waiting and the question was the last thing Aidy sent you.
+- **What runs is exactly what you were shown**, once. Meanwhile the customer is told that you will confirm, and gets the outcome after you answer. If the action fails, you get a message.
+- **Requests wait 24 hours**, also through a restart, with at most 5 per conversation. After that they are closed and the action doesn't run.
+- **Only you can answer**: from your own number, in your direct chat with Aidy. An answer from a customer or in a group doesn't count. You don't need to be on the channel's allowlist.
+- **If your number isn't set** or your channel is disconnected, the action is refused.
+
+In your own WhatsApp chat with an agent it works the same way, and the question is the agent's reply. Workflow approval steps are answered with the same words, and don't expire. Everything that is waiting is also under **Approvals** in the web app's sidebar.
+
+On Discord, set **where to reach you** to the id of your direct message channel with the bot. You can then answer there, if you are on the bot's DM allowlist.
 
 ## Daily briefing
 

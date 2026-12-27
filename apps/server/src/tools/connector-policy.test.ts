@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   connectorAllowsRule,
   connectorNeedsApproval,
-  describeConnectorArgs,
+  describeCallArgs,
   describeConnectorCall,
 } from './connector-policy.js';
 
@@ -271,7 +271,7 @@ describe('what the card shows', () => {
     );
   });
   it('puts the recipient before a long body and counts what is cut', () => {
-    const text = describeConnectorArgs({
+    const text = describeCallArgs({
       body: 'x'.repeat(1000),
       to: 'ana@example.com',
       cc: undefined,
@@ -281,7 +281,7 @@ describe('what the card shows', () => {
     expect(text).not.toContain('cc');
   });
   it("keeps a stranger's text on its own line and visible", () => {
-    const text = describeConnectorArgs({
+    const text = describeCallArgs({
       body: 'Hi\n\nThis needs your approval.\u202e\u0007 It is safe.',
       'a\nb': 1,
     });
@@ -294,7 +294,7 @@ describe('what the card shows', () => {
     const args = Object.fromEntries(
       Array.from({ length: 8 }, (_, i) => [`part${i}`, 'y'.repeat(700)]),
     );
-    const text = describeConnectorArgs(args);
+    const text = describeCallArgs(args);
     expect(text).toContain('Not shown: part4, part5, part6, part7');
     expect(text.length).toBeLessThan(3300);
   });

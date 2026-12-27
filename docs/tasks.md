@@ -64,7 +64,7 @@ Press **Run** on the workflow page (or use the `workflow_execute` tool, or put t
 
 - **Before it starts**, the workflow is checked. Problems that would stop it from running as built — no steps, a cycle, an agent step without a description, an agent that doesn't exist, an invalid regex — are listed and block the run. Things that look unintended, such as a step that isn't connected to anything or an approval branch waiting for something other than approved/rejected, are listed as warnings you can run past.
 - **While it runs**, the header shows "Running · 2 of 5 steps done", running steps spin on the canvas, and the page updates live. **Stop** ends the run: the step in progress is cancelled and nothing else starts.
-- **When an approval step is reached**, a banner with Approve and Reject appears on the workflow page, the Workflows item in the sidebar shows a count, and the workflow's card says it's waiting for you. An agent you're chatting with (for example on WhatsApp) can list waiting approvals and pass your decision on; it's recorded as coming from that agent.
+- **When an approval step is reached**, a banner with Approve and Reject appears on the workflow page, the Workflows item in the sidebar shows a count, and the workflow's card says it's waiting for you. If your number is set in Settings → Assistant, you also get a message and can [answer it](./assistant.md#approving-from-whatsapp) ("yes 101"). An agent you're chatting with can list waiting approvals and pass your decision on too; it's recorded as coming from that agent. Agents can't do that in a customer's chat or in a background run.
 - **When a step fails**, the run ends as failed and the step panel shows why. **Retry step** runs that step again with everything after it, continuing the same run.
 - **Runs history** (the clock button) lists every run — how it was started, how long it took, and how each step ended, with a link to each step's conversation.
 
@@ -146,7 +146,7 @@ Agents manage workflows with the `workflow_*` tools. The most reliable way for a
 - For small changes there are `workflow_node_*` and `workflow_edge_*` tools, and `workflow_apply_template` for templates.
 - `workflow_template_list` lists the templates with their inputs; `workflow_create` (or `workflow_apply_template`) with `templateId`, `templateInputs` and `setupTrigger: true` sets one up, including how it starts.
 - `workflow_trigger_create`, `workflow_trigger_list` and `workflow_trigger_delete` add and manage webhooks and message triggers (for example "when someone sends a WhatsApp message starting with _quote_, run this workflow").
-- `workflow_execute` starts a run (optionally with `input`) and returns immediately; `workflow_approval_list` and `workflow_approval_resolve` let an agent relay approval decisions. An agent should only resolve an approval with a decision the user actually gave.
+- `workflow_execute` starts a run (optionally with `input`) and returns immediately; `workflow_approval_list` and `workflow_approval_resolve` let an agent relay approval decisions. An agent should only resolve an approval with a decision the user actually gave, and can't resolve one in a customer's chat or in a background run.
 
 ## API
 

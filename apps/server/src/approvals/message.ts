@@ -1,0 +1,97 @@
+import {
+  describeAllowRule,
+  type ApprovalRequest,
+  type HeldToolRequest,
+  type HeldWorkflowStep,
+} from '@aidyagent/shared-types';
+
+/** Room for the server's own lines within one WhatsApp message. */
+const DETAILS_MAX = 2_800;
+const NAME_MAX = 80;
+
+/** One line, without the line breaks that could imitate the server's lines. */
+const oneLine = (text: string, max = NAME_MAX): string => {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+};
+
+const lowerFirst = (text: string): string =>
+  text.charAt(0).toLowerCase() + text.slice(1);
+
+/** What "always" would cover, or undefined if it isn't offered. */
+export function alwaysCovers(request: HeldToolRequest): string | undefined {
+  if (!request.allowRule) return undefined;
+  const rule = oneLine(describeAllowRule(request.allowRule));
+  return request.startedBy.driver === 'customer_chat'
+    ? `${rule}, for any customer`
+    : rule;
+}
+
+/** The question sent to the owner's chat. */
+export function buildToolQuestion(
+  code: number,
+  request: HeldToolRequest,
+  agentName: string,
+): string {
+  const always = alwaysCovers(request);
+  const details =
+    request.details.length > DETAILS_MAX
+      ? `${request.details.slice(0, DETAILS_MAX)}…\n(+${request.details.length - DETAILS_MAX} characters not shown)`
+      : request.details;
+  return [
+    `🔐 ${oneLine(agentName)} wants to ${lowerFirst(request.title)}`,
+    ...(request.askedBy ? [`Asked for by: ${oneLine(request.askedBy)}`] : []),
+    ...(details ? ['', details] : []),
+    '',
+    `Reply "yes ${code}" to allow it once or "no ${code}" to refuse.`,
+    ...(always ? [`"always ${code}" also stops asking for ${always}.`] : []),
+  ].join('\n');
+}
+
+export function buildStepQuestion(
+  code: number,
+  step: HeldWorkflowStep,
+): string {
+  return [
+    `⏳ "${oneLine(step.taskTitle)}" needs your approval: ${oneLine(step.title, 300)}`,
+    '',
+    `Reply "yes ${code}" to approve or "no ${code}" to reject. You can add a reason after the number.`,
+  ].join('\n');
+}
+
+/** A request in a few words, for lists and confirmations. */
+export function describeRequest(request: ApprovalRequest): string {
+  const { payload } = request;
+  return payload.kind === 'tool'
+    ? oneLine(payload.title)
+    : `${oneLine(payload.taskTitle)}: ${oneLine(payload.title)}`;
+}
+
+/** The message that starts the run acting on the answer. */
+export function buildAnswerPrompt(
+  request: ApprovalRequest,
+  payload: HeldToolRequest,
+): string {
+  const what = `request ${request.code} (${oneLine(payload.title)})`;
+  if (request.status !== 'approved') {
+    const reason = request.note
+      ? ` Their reason: "${oneLine(request.note, 500)}"`
+      : '';
+    return `[The owner said no to ${what}. It did not run.${reason} Don't try it again or another way. Tell the person in this chat, if it matters to them.]`;
+  }
+  if (payload.scope === 'browser') {
+    return `[The owner approved ${what}. You can interact with pages in the browser for about 10 minutes. The page may have changed: look at it again, then continue.]`;
+  }
+  return `[The owner approved ${what}. Aidy runs it now, exactly as approved; the result follows. Check it, continue from there and tell the person in this chat how it went.]`;
+}
+
+/** Passes a helper agent's outcome back to the chat the work came from. */
+export function buildReportPrompt(
+  request: ApprovalRequest,
+  payload: HeldToolRequest,
+  agentName: string,
+  report: string,
+): string {
+  const answer = request.status === 'approved' ? 'approved' : 'refused';
+  return `[Request ${request.code} (${oneLine(payload.title)}) from the agent "${oneLine(agentName)}", which you had given work to, was ${answer} by the owner. The agent now reports:]\n\n${report}\n\n[Continue from there and tell the person in this chat what matters to them.]`;
+}

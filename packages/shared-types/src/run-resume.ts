@@ -10,6 +10,7 @@
 
 import {
   AGENT_ATTENDED_APPROVAL_VALUES,
+  type RunStarter,
   type ToolApprovalMode,
 } from './tool-approval.js';
 
@@ -23,6 +24,8 @@ export type RunResumeInfo = {
   attended: boolean;
   /** The manual/auto choice of the chat, which the server doesn't store. */
   approvalMode?: ToolApprovalMode;
+  /** Who was behind the run, so continuing it asks the same person. */
+  startedBy?: RunStarter;
 };
 
 /** Runs older than this when the server comes back are not continued. */
@@ -50,6 +53,13 @@ export type InterruptedRunPlan<T extends InterruptedRun> = {
   fail: T[];
 };
 
+/** Written by the server, so only the shape is checked. */
+function readStarter(value: unknown): RunStarter | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { driver, sessionId, agentId } = value as Partial<RunStarter>;
+  return driver && sessionId && agentId ? (value as RunStarter) : undefined;
+}
+
 export function readRunResumeInfo(
   metadata: Record<string, unknown> | null | undefined,
 ): RunResumeInfo | undefined {
@@ -60,10 +70,12 @@ export function readRunResumeInfo(
   if (!RUN_RESUME_KINDS.some((k) => k === kind)) return undefined;
   const mode = (value as { approvalMode?: unknown }).approvalMode;
   const approvalMode = AGENT_ATTENDED_APPROVAL_VALUES.find((m) => m === mode);
+  const startedBy = readStarter((value as { startedBy?: unknown }).startedBy);
   return {
     kind: kind as RunResumeKind,
     attended: attended === true,
     ...(approvalMode !== undefined && { approvalMode }),
+    ...(startedBy !== undefined && { startedBy }),
   };
 }
 
