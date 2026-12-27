@@ -24,9 +24,13 @@ import {
   type McpServerRecord,
 } from '../../lib/api';
 import {
-  McpCatalogModal,
+  accountOf,
+  googleRedirect,
   type McpCatalogConnectRequest,
-} from '../mcp/McpCatalogModal';
+  type McpPendingSignIn,
+} from '@aidyagent/shared-types';
+import { McpCatalogModal } from '../mcp/McpCatalogModal';
+import { McpSignInDialog } from '../mcp/McpSignInDialog';
 import type {
   CreateMcpServerRequest,
   UpdateMcpServerRequest,
@@ -1119,26 +1123,62 @@ export function McpsPage() {
     signInPopup = null;
   };
 
-  const openSignInPopup = () =>
-    window.open('about:blank', 'aidy-mcp-oauth', 'width=520,height=720');
+  // A sign-in that also needs something typed or copied in Aidy.
+  const [pendingSignIn, setPendingSignIn] =
+    createSignal<McpPendingSignIn | null>(null);
+
+  /** The window a sign-in happens in. Microsoft's opens from its dialog. */
+  const openSignInPopup = (server: { url?: string | undefined }) => {
+    const account = accountOf(server);
+    if (account === 'microsoft') return null;
+    const inTab =
+      account === 'google' && googleRedirect(mcpOAuthOrigin()).pasteBack;
+    // The address to copy is easier to reach in a tab than in a popup.
+    return inTab
+      ? window.open('about:blank', '_blank')
+      : window.open('about:blank', 'aidy-mcp-oauth', 'width=520,height=720');
+  };
 
   /**
    * `popup` defaults to one opened right now — callers that await something
-   * first (catalog install) must open it themselves inside the click.
+   * first (catalog install) must open it themselves inside the click. `also`
+   * are other servers of the same Google account to sign in to with it.
    */
   const handleSignIn = async (
     server: McpServerRecord,
-    popup: Window | null = openSignInPopup(),
+    popup: Window | null = openSignInPopup(server),
+    also: string[] = [],
   ) => {
     setActionId(server.id);
     setActionError(null);
+    setPendingSignIn(null);
     stopWatchingPopup();
+    const serverId = server.id;
+    const serverName = server.name ?? server.id;
     try {
-      const result = await startMcpOAuth(server.id);
+      const result = await startMcpOAuth(serverId, also);
       if (result.status === 'authorized') {
         popup?.close();
         await loadServers();
         return;
+      }
+      if (result.status === 'code') {
+        popup?.close();
+        const { userCode, verificationUrl, expiresAt } = result;
+        setPendingSignIn({
+          kind: 'code',
+          serverId,
+          serverName,
+          code: { userCode, verificationUrl, expiresAt },
+        });
+        return;
+      }
+      if (result.pasteBack) {
+        setPendingSignIn({
+          kind: 'paste',
+          serverId,
+          serverName: also.length > 0 ? 'Google' : serverName,
+        });
       }
       if (!popup) {
         // Popup blocked — fall back to a full-page redirect in a new tab.
@@ -1169,32 +1209,39 @@ export function McpsPage() {
    * with an API token, just install (the server connects it right away).
    */
   const handleCatalogConnect = async ({
-    entry,
-    clientId,
-    clientSecret,
-    apiKey,
+    entries,
+    ...credentials
   }: McpCatalogConnectRequest) => {
-    if (apiKey) {
-      const { server } = await installMcpCatalogEntry(entry.id, { apiKey });
-      setServers((prev) => [...prev, server]);
-      setSelectedId(server.id);
-      setShowCatalog(false);
-      return;
-    }
-    const popup = openSignInPopup();
-    let server: McpServerRecord;
+    const [first] = entries;
+    if (!first) return;
+    const popup = credentials.apiKey ? null : openSignInPopup(first);
+    const added: McpServerRecord[] = [];
     try {
-      server = (
-        await installMcpCatalogEntry(entry.id, { clientId, clientSecret })
-      ).server;
+      for (const entry of entries) {
+        const { server } = await installMcpCatalogEntry(entry.id, credentials);
+        added.push(server);
+        setServers((prev) => [...prev, server]);
+      }
     } catch (err) {
       popup?.close();
       throw err;
     }
-    setServers((prev) => [...prev, server]);
+    const [server, ...others] = added;
+    if (!server) return;
     setSelectedId(server.id);
     setShowCatalog(false);
-    await handleSignIn(server, popup);
+    if (credentials.apiKey) return;
+    await handleSignIn(
+      server,
+      popup,
+      others.map((other) => other.id),
+    );
+  };
+
+  const finishPendingSignIn = (error?: string) => {
+    setPendingSignIn(null);
+    setActionError(error ?? null);
+    void loadServers();
   };
 
   const handleOAuthMessage = (event: MessageEvent) => {
@@ -1799,6 +1846,20 @@ export function McpsPage() {
           onConfirm={handleDelete}
           onClose={() => setShowDelete(null)}
         />
+      </Show>
+
+      <Show when={pendingSignIn()} keyed>
+        {(signIn) => (
+          <McpSignInDialog
+            signIn={signIn}
+            onDone={finishPendingSignIn}
+            onRetry={() => {
+              const server = servers().find((s) => s.id === signIn.serverId);
+              if (server) void handleSignIn(server);
+            }}
+            onClose={() => setPendingSignIn(null)}
+          />
+        )}
       </Show>
 
       <Show when={showCatalog()}>

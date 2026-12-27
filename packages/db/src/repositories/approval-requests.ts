@@ -15,11 +15,11 @@ import {
 import { nanoid } from 'nanoid';
 import {
   APPROVAL_FIRST_CODE,
-  type ApprovalAnswerInput,
   type ApprovalRequest,
   type ApprovalRequestPayload,
   type ApprovalRequestStatus,
   type NewApprovalRequest,
+  type RecordedApprovalAnswer,
 } from '@aidyagent/shared-types';
 import type { DatabaseClient } from '../client';
 import * as schema from '../schema/approval-requests';
@@ -117,7 +117,7 @@ export class ApprovalRequestsRepository {
   async answer(
     id: string,
     status: 'approved' | 'rejected',
-    input: ApprovalAnswerInput,
+    input: RecordedApprovalAnswer,
     now: Date = new Date(),
   ): Promise<ApprovalRequest | null> {
     const [row] = await this.db
@@ -127,6 +127,7 @@ export class ApprovalRequestsRepository {
         answeredBy: input.answeredBy,
         note: input.note ?? null,
         answeredAt: now,
+        ...(input.payload && { payload: JSON.stringify(input.payload) }),
       })
       .where(
         and(

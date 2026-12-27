@@ -43,6 +43,38 @@ describe('ApprovalRequestCard', () => {
     }
   });
 
+  it("offers the service's own answers when it is the one asking", async () => {
+    const onAnswer = vi.fn(async () => {});
+    const { alwaysLabel: _none, ...held } = request;
+    render(() => (
+      <ApprovalRequestCard
+        request={{
+          ...held,
+          confirmation: {
+            service: 'Gmail',
+            question: 'Allow Aidy to use send_message?',
+            options: [
+              { value: 'ALLOW_ONCE', label: 'Allow this time' },
+              { value: 'ALLOW_TOOL_ALWAYS', label: 'Always allow this tool' },
+            ],
+          },
+        }}
+        onAnswer={onAnswer}
+      />
+    ));
+    expect(screen.getByText('Gmail asks:')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Always allow this tool' }),
+    );
+    expect(onAnswer).toHaveBeenLastCalledWith('r1', 'yes', 'ALLOW_TOOL_ALWAYS');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Deny' })).not.toBeDisabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(onAnswer).toHaveBeenLastCalledWith('r1', 'no');
+  });
+
   it('offers no "always" when the server does not, and shows errors', async () => {
     const { alwaysLabel: _none, ...once } = request;
     render(() => (

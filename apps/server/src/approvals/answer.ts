@@ -7,12 +7,16 @@ const ALWAYS = /^(?:always|siempre)(?:[\s,:#-]*(\d{1,9}))?[\s.!]*$/iu;
 const NO = /^no[\s.!]*$/iu;
 const NO_WITH_CODE = /^no[\s,:#-]*(\d{1,9})(?:[\s,.:;!-]+(.*))?$/isu;
 
+/** Picks one of the answers a service offered: "101 2". */
+const CHOICE = /^#?(\d{3,9})(?:\s*[,:#-]\s*|\s+)(\d{1,2})[\s.!]*$/u;
+
 const REASON_MAX = 500;
 
 /**
  * Reads an answer to an approval request from a chat message, in English or
- * Spanish: "yes 101", "sí 101", "no 101 too expensive", "siempre 101", or the
- * word alone. Undefined when the message is anything else.
+ * Spanish: "yes 101", "sí 101", "no 101 too expensive", "siempre 101", the word
+ * alone, or "101 2" for the second answer of a list. Undefined when the
+ * message is anything else.
  */
 export function parseApprovalAnswer(
   message: string,
@@ -26,6 +30,14 @@ export function parseApprovalAnswer(
   const withCode = (code: string | undefined) =>
     code === undefined ? {} : { code: Number(code) };
 
+  const choice = CHOICE.exec(text);
+  if (choice) {
+    return {
+      decision: 'yes',
+      ...withCode(choice[1]),
+      choice: Number(choice[2]),
+    };
+  }
   const yes = YES.exec(text);
   if (yes) return { decision: 'yes', ...withCode(yes[1]) };
   const always = ALWAYS.exec(text);
@@ -39,6 +51,7 @@ export function parseApprovalAnswer(
 
 const ANSWER_WITH_CODE =
   /((?:^|[^\p{L}])(?:yes|s[ií]|ok|always|siempre)[\s"'“”*,:#-]*)(\d{3,9})(?!\d)/giu;
+const CHOICE_WITH_CODE = /(?<!\d)(\d{3,9})(?=[\s*,:#-]{1,4}\d{1,2}(?!\d))/gu;
 
 /**
  * Takes the numbers of waiting requests out of phrases like "reply yes 101".
@@ -50,9 +63,11 @@ export function withoutAnswerHints(
   waitingCodes: ReadonlySet<number>,
 ): string {
   if (waitingCodes.size === 0) return text;
-  return text.replace(
-    ANSWER_WITH_CODE,
-    (match, before: string, code: string) =>
+  return text
+    .replace(ANSWER_WITH_CODE, (match, before: string, code: string) =>
       waitingCodes.has(Number(code)) ? `${before}(number removed)` : match,
-  );
+    )
+    .replace(CHOICE_WITH_CODE, (code) =>
+      waitingCodes.has(Number(code)) ? '(number removed)' : code,
+    );
 }

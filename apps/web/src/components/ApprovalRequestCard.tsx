@@ -1,4 +1,4 @@
-import { Show, createSignal } from 'solid-js';
+import { For, Show, createSignal } from 'solid-js';
 import { ShieldCheck } from 'lucide-solid';
 import type {
   ApprovalDecision,
@@ -17,11 +17,13 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
   const [answering, setAnswering] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
-  const answer = async (decision: ApprovalDecision) => {
+  const answer = async (decision: ApprovalDecision, option?: string) => {
     setAnswering(true);
     setError(null);
     try {
-      await props.onAnswer(props.request.id, decision);
+      await (option === undefined
+        ? props.onAnswer(props.request.id, decision)
+        : props.onAnswer(props.request.id, decision, option));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't send the answer");
     } finally {
@@ -54,15 +56,47 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
           {props.request.details}
         </pre>
       </Show>
+      <Show when={props.request.confirmation}>
+        {(asked) => (
+          <p class="mt-2 text-sm text-text-primary break-words">
+            <span class="font-medium">{asked().service} asks:</span>{' '}
+            {asked().question || 'Do you want to allow this?'}
+          </p>
+        )}
+      </Show>
       <div class="mt-2.5 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={answering()}
-          onClick={() => void answer('yes')}
-          class={`${buttonClass} bg-primary hover:bg-primary-hover text-white`}
+        <Show
+          when={props.request.confirmation}
+          fallback={
+            <button
+              type="button"
+              disabled={answering()}
+              onClick={() => void answer('yes')}
+              class={`${buttonClass} bg-primary hover:bg-primary-hover text-white`}
+            >
+              Allow once
+            </button>
+          }
         >
-          Allow once
-        </button>
+          {(asked) => (
+            <For each={asked().options}>
+              {(option, index) => (
+                <button
+                  type="button"
+                  disabled={answering()}
+                  onClick={() => void answer('yes', option.value)}
+                  class={`${buttonClass} text-left break-words min-w-0 ${
+                    index() === 0
+                      ? 'bg-primary hover:bg-primary-hover text-white'
+                      : 'bg-fill hover:bg-fill-strong text-text-primary'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              )}
+            </For>
+          )}
+        </Show>
         <button
           type="button"
           disabled={answering()}

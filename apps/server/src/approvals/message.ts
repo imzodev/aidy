@@ -3,7 +3,10 @@ import {
   type ApprovalRequest,
   type HeldToolRequest,
   type HeldWorkflowStep,
+  type McpConfirmation,
+  type McpConfirmationOption,
 } from '@aidyagent/shared-types';
+import { connectorName } from '../tools/connector-policy.js';
 
 /** Room for the server's own lines within one WhatsApp message. */
 const DETAILS_MAX = 2_800;
@@ -27,12 +30,46 @@ export function alwaysCovers(request: HeldToolRequest): string | undefined {
     : rule;
 }
 
+/** What a plain "yes" picks: letting it run this one time. */
+export const plainYes = (
+  confirmation: McpConfirmation,
+): McpConfirmationOption | undefined =>
+  confirmation.options.find((o) => /once/i.test(o.value)) ??
+  confirmation.options[0];
+
+/** A service's own question, with its answers as it worded them. */
+function buildServiceQuestion(
+  code: number,
+  request: HeldToolRequest,
+  confirmation: McpConfirmation,
+  agentName: string,
+): string {
+  const service = connectorName(request.call.name);
+  const yes = plainYes(confirmation);
+  return [
+    `🔐 ${service} asks you to confirm: ${oneLine(agentName)} wants to ${lowerFirst(request.title)}`,
+    ...(request.askedBy ? [`Asked for by: ${oneLine(request.askedBy)}`] : []),
+    ...(request.details ? ['', request.details] : []),
+    '',
+    ...(confirmation.question ? [oneLine(confirmation.question, 300)] : []),
+    ...confirmation.options.map((option, i) =>
+      option === yes
+        ? `Reply "yes ${code}" for: ${oneLine(option.label)}`
+        : `Reply "${code} ${i + 1}" for: ${oneLine(option.label)}`,
+    ),
+    `Reply "no ${code}" to refuse.`,
+  ].join('\n');
+}
+
 /** The question sent to the owner's chat. */
 export function buildToolQuestion(
   code: number,
   request: HeldToolRequest,
   agentName: string,
 ): string {
+  if (request.confirmation) {
+    return buildServiceQuestion(code, request, request.confirmation, agentName);
+  }
   const always = alwaysCovers(request);
   const details =
     request.details.length > DETAILS_MAX

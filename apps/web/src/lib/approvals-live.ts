@@ -31,9 +31,10 @@ export function refreshWaitingApprovals(): void {
 export async function answerApproval(
   id: string,
   decision: ApprovalDecision,
+  option?: string,
 ): Promise<void> {
   try {
-    await answerWaitingApproval(id, decision);
+    await answerWaitingApproval(id, decision, option);
   } finally {
     // Also after an error: it may have been answered on WhatsApp.
     refreshWaitingApprovals();

@@ -47,6 +47,11 @@ const envSchema = z
     LOG_LEVEL: z.string().default('info'),
     // OS sandbox for exec_run: auto (sandbox if the host can), required, off.
     AIDY_EXEC_SANDBOX: z.enum(EXEC_SANDBOX_MODES).default('auto'),
+    /**
+     * Client ID of a Microsoft app registration that everybody on this install
+     * can sign in to Outlook with. Not a secret.
+     */
+    AIDY_MICROSOFT_CLIENT_ID: z.string().trim().optional(),
     // WebSocket configuration
     WS_ENABLED: z
       .string()

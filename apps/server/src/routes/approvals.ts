@@ -13,6 +13,7 @@ export type ApprovalRoutesOptions = {
 const answerSchema = z.object({
   decision: z.enum(APPROVAL_DECISIONS),
   note: z.string().max(500).optional(),
+  option: z.string().max(200).optional(),
 });
 
 /** Held tool calls: what is waiting for the owner, and their answer. */
@@ -33,7 +34,7 @@ export const approvalRoutes: FastifyPluginAsync<ApprovalRoutesOptions> = async (
     data: await approvals.listForWeb(),
   }));
 
-  /** POST /approvals/requests/:id/answer - { decision, note? } */
+  /** POST /approvals/requests/:id/answer - { decision, note?, option? } */
   app.post<{ Params: { id: string } }>(
     '/approvals/requests/:id/answer',
     { preHandler: requireAdmin },
@@ -55,10 +56,11 @@ export const approvalRoutes: FastifyPluginAsync<ApprovalRoutesOptions> = async (
           error: { code: 'approval.not_found', message: 'Request not found' },
         });
       }
-      const { decision, note } = body.data;
+      const { decision, note, option } = body.data;
       const result = await approvals.answer(held, decision, {
         answeredBy: 'web',
         ...(note !== undefined && { note }),
+        ...(option !== undefined && { option }),
       });
       if (!result.ok) {
         return reply.code(409).send({

@@ -2,6 +2,7 @@
 summary: 'Connect external MCP servers, preinstalled servers, secrets, and the CLI import/migrate commands'
 read_when:
   - You want to give agents access to external tools via MCP
+  - You want to connect Gmail, Google Calendar, Drive or Outlook
 title: 'MCP Servers'
 ---
 
@@ -25,6 +26,34 @@ These ship preinstalled — reconciled into every install on startup:
 | Buffer              | http      | `${BUFFER_API_KEY}`               | Social media scheduling, per-account key                                    |
 
 A server whose secret is unset sits in "Awaiting configuration" instead of trying (and failing) to connect.
+
+## Connecting Google
+
+Gmail, Calendar, Drive, Docs, Sheets and Contacts are in **MCP Servers → Browse integrations**. Google wants each installation to have its own OAuth client, so the first one needs a setup of about two minutes. After that, each Google app only needs a sign-in.
+
+1. Press **Connect** on any Google app. Aidy shows the steps and the address to give to Google.
+2. Google's setup page creates the client and turns on the APIs in one form. Do it with the Google account you want to connect.
+3. Paste the client ID and secret into Aidy, tick the apps your agents may use, and sign in once for all of them.
+
+A client made this way works right away, without a review by Google and without the "unverified app" warning, but only for the Google account that made it. If other people need to sign in with theirs, [create the client by hand](https://developers.google.com/workspace/guides/configure-mcp-servers) and paste its ID and secret instead. A work account may not be allowed to create one; ask its administrator.
+
+**If you open Aidy by IP address or a local name**, Google won't send you back to it. The sign-in then ends on a page at `http://localhost` that can't be opened. Copy its whole address into the window Aidy shows, and the sign-in is finished.
+
+Google asks you to confirm some actions itself, such as sending an email or inviting guests, even if the agent may act without asking. Its question appears where Aidy's own do: above the message box, under **Approvals**, or [on WhatsApp](./assistant.md#approving-from-whatsapp). Aidy never answers it for you. For something routine, pick one of Google's "always" answers. An automation that runs into the question doesn't do the action until you answer.
+
+## Connecting Outlook
+
+Outlook gives agents your Microsoft email and calendar, for work, school and personal accounts. To sign in, press **Connect**, open Microsoft's page and type the code that Aidy shows. This works at any address you use for Aidy.
+
+Aidy signs in through an app registered with Microsoft. You only register it once, and it has no secret:
+
+1. In [Microsoft's app registrations](https://go.microsoft.com/fwlink/?linkid=2083908), choose **New registration**. Under **Supported account types**, choose any tenant and personal Microsoft accounts. Leave the redirect address empty.
+2. Open **Authentication**, set **Allow public client flows** to **Yes** and save.
+3. Paste the **Application (client) ID** into Aidy.
+
+To skip this step for everybody on your installation, set `AIDY_MICROSOFT_CLIENT_ID` to that ID and restart Aidy.
+
+If a work account can't sign in, its administrator may have to approve the app or allow signing in with a code.
 
 ## When a connector asks first
 

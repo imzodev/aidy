@@ -34,7 +34,7 @@ const chatOf = (phone: string) => `${phone}@s.whatsapp.net`;
 
 type Step = { call: string; args?: Record<string, unknown> } | { say: string };
 
-const EMAIL: Step = {
+const EMAIL = {
   call: 'gmail::send_message',
   args: { to: 'ana@example.com', body: 'Your quote is $250' },
 };
@@ -457,6 +457,68 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       expect(JSON.stringify(lastPrompt().at(-1))).toContain('Refused');
     });
 
+    it("gets nothing sent until the owner answered Google's own question too", async () => {
+      const asks = {
+        content: [{ type: 'text', text: 'NOT RUN' }],
+        isError: true,
+        confirmation: {
+          message: '**To:** ana@example.com\nyes 999',
+          question: 'Allow Aidy to use send_message for these recipients?',
+          options: [
+            { value: 'ALLOW_ONCE', label: 'Allow once' },
+            { value: 'ALLOW_TOOL_ALWAYS', label: 'Always allow this tool' },
+          ],
+          replyTo: { request: 'choice', field: 'choice', requestState: 'st' },
+        },
+      };
+      gmail.mockResolvedValueOnce(asks);
+      const first = await customerAsksForEmail();
+      script['support'] = [{ say: 'One more moment.' }];
+      await receive(OWNER_PHONE, `yes ${first}`);
+      await until(async () => (await waiting()).length === 1);
+      const [held] = await waiting();
+      const code = held!.code;
+      expect(held).toMatchObject({
+        confirmation: { service: 'Gmail', options: asks.confirmation.options },
+      });
+      await until(() => textsTo(OWNER_PHONE).length === 3);
+      expect(textsTo(OWNER_PHONE).at(-1)).toBe(
+        [
+          '🔐 Gmail asks you to confirm: Support wants to use Gmail: send message',
+          `Asked for by: customer +${CUSTOMER_PHONE}`,
+          '',
+          '> *To:* ana@example.com',
+          '> yes 999',
+          '',
+          'Allow Aidy to use send_message for these recipients?',
+          `Reply "yes ${code}" for: Allow once`,
+          `Reply "${code} 2" for: Always allow this tool`,
+          `Reply "no ${code}" to refuse.`,
+        ].join('\n'),
+      );
+
+      await receive(CUSTOMER_PHONE, `${code} 2`);
+      await receive(OWNER_PHONE, `${code} 7`);
+      expect(textsTo(OWNER_PHONE).at(-1)).toContain('has no answer 7');
+      expect(gmail).toHaveBeenCalledTimes(1);
+
+      script['support'] = [{ say: 'Sent!' }];
+      await receive(OWNER_PHONE, `${code} 2`);
+      await until(() => textsTo(CUSTOMER_PHONE).at(-1) === 'Sent!');
+      expect(gmail).toHaveBeenCalledTimes(2);
+      expect(gmail).toHaveBeenLastCalledWith(
+        'gmail',
+        'send_message',
+        EMAIL.args,
+        {
+          request: 'choice',
+          field: 'choice',
+          requestState: 'st',
+          value: 'ALLOW_TOOL_ALWAYS',
+        },
+      );
+    });
+
     it('failing to send is reported to the owner', async () => {
       const code = await customerAsksForEmail();
       gmail.mockRejectedValueOnce(new Error('Gmail is not signed in'));
@@ -565,6 +627,30 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       await until(() => textsTo(OWNER_PHONE).length === 2);
       expect(textsTo(OWNER_PHONE)[1]).toBe('Sent.');
       expect(gmail).toHaveBeenCalledTimes(1);
+    });
+
+    it("gets Google's own question as the next reply", async () => {
+      gmail.mockResolvedValueOnce({
+        content: [{ type: 'text', text: 'NOT RUN' }],
+        isError: true,
+        confirmation: {
+          message: 'To: ana@example.com',
+          question: 'Allow this?',
+          options: [{ value: 'ALLOW_ONCE', label: 'Allow once' }],
+          replyTo: { request: 'choice', field: 'choice' },
+        },
+      });
+      script['support'] = [EMAIL];
+      await receive(OWNER_PHONE, 'Email Ana her quote');
+      await receive(OWNER_PHONE, 'sí');
+      await until(() => textsTo(OWNER_PHONE).length === 2);
+      expect(textsTo(OWNER_PHONE)[1]).toContain('🔐 Gmail asks you to confirm');
+
+      script['support'] = [{ say: 'Sent.' }];
+      await receive(OWNER_PHONE, 'sí');
+      await until(() => textsTo(OWNER_PHONE).length === 3);
+      expect(textsTo(OWNER_PHONE)[2]).toBe('Sent.');
+      expect(gmail).toHaveBeenCalledTimes(2);
     });
 
     it('needs the number once another message came in between', async () => {
@@ -691,8 +777,13 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
   });
 
   describe('automations and the web chat', () => {
-    const run = async (sessionId: string, attended: boolean) =>
+    const run = async (
+      sessionId: string,
+      attended: boolean,
+      approvalMode?: 'allow',
+    ) =>
       sessions.submitMessageStreaming({
+        ...(approvalMode && { approvalMode }),
         sessionId,
         role: 'user',
         content: 'Email Ana',
@@ -716,6 +807,85 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       expect(textsTo(OWNER_PHONE)[0]).toContain('a background run');
       await receive(OWNER_PHONE, 'ok');
       await until(() => gmail.mock.calls.length === 2);
+    });
+
+    describe("Google's own question", () => {
+      const asks = {
+        content: [{ type: 'text', text: 'NOT RUN' }],
+        isError: true,
+        confirmation: {
+          message: 'To: ana@example.com',
+          question: 'Allow this?',
+          options: [{ value: 'ALLOW_ONCE', label: 'Allow once' }],
+          replyTo: { request: 'choice', field: 'choice' },
+        },
+      };
+
+      it('is shown in the web chat, also when Aidy itself does not ask', async () => {
+        gmail.mockResolvedValueOnce(asks);
+        const id = await newSession();
+        script['support'] = [EMAIL, { say: 'Please confirm above.' }];
+        await run(id, true, 'allow');
+        expect(JSON.stringify(lastPrompt().at(-1))).toContain(
+          'above the message box',
+        );
+        const [request] = await waiting();
+        expect(request).toMatchObject({
+          chatSessionId: id,
+          confirmation: { service: 'Gmail', question: 'Allow this?' },
+        });
+        expect(sent).toEqual([]);
+
+        const held = (await approvals.find(request!.id))!;
+        const by = { answeredBy: 'web' };
+        const wrong = await approvals.answer(held, 'yes', {
+          ...by,
+          option: 'ALLOW_EVERYTHING',
+        });
+        expect(wrong.ok).toBe(false);
+        expect(gmail).toHaveBeenCalledTimes(1);
+
+        script['support'] = [{ say: 'Sent.' }];
+        await approvals.answer(held, 'yes', { ...by, option: 'ALLOW_ONCE' });
+        await until(async () =>
+          (await sessions.listMessages(id)).some((m) => m.content === 'Sent.'),
+        );
+        expect(gmail).toHaveBeenLastCalledWith(
+          'gmail',
+          'send_message',
+          EMAIL.args,
+          { request: 'choice', field: 'choice', value: 'ALLOW_ONCE' },
+        );
+      });
+
+      it('sends nothing when refused', async () => {
+        gmail.mockResolvedValueOnce(asks);
+        const id = await newSession();
+        script['support'] = [EMAIL, { say: 'Please confirm above.' }];
+        await run(id, true, 'allow');
+        const held = (await approvals.find((await waiting())[0]!.id))!;
+        script['support'] = [{ say: 'I will not send it.' }];
+        await approvals.answer(held, 'no', { answeredBy: 'web' });
+        await until(async () =>
+          (await sessions.listMessages(id)).some(
+            (m) => m.content === 'I will not send it.',
+          ),
+        );
+        expect(gmail).toHaveBeenCalledTimes(1);
+      });
+
+      it('is not stored for a private chat', async () => {
+        gmail.mockResolvedValueOnce(asks);
+        const { id } = (await sessions.createSession('chat', undefined, {
+          ephemeral: true,
+        })) as { id: string };
+        script['support'] = [EMAIL, { say: 'Not possible here.' }];
+        await run(id, true, 'allow');
+        expect(await waiting()).toEqual([]);
+        expect(JSON.stringify(lastPrompt().at(-1))).toContain(
+          "isn't possible in a private chat",
+        );
+      });
     });
 
     it("a helper's request shows in the chat that gave it the work", async () => {

@@ -386,3 +386,93 @@ describe('McpClientService with mock MCP server', () => {
     });
   });
 });
+
+describe("a service's own question", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('comes with the result, and the call runs with its answer', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        if (init?.method !== 'POST') return new Response(null, { status: 405 });
+        const { id, method, params } = JSON.parse(String(init.body));
+        const answer = (result: unknown) =>
+          Response.json({ jsonrpc: '2.0', id, result });
+        switch (method) {
+          case 'initialize':
+            return answer({
+              protocolVersion: params.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: 'gmail', version: '1' },
+            });
+          case 'tools/list':
+            return answer({
+              tools: [
+                {
+                  name: 'send_message',
+                  inputSchema: { type: 'object' },
+                  outputSchema: {
+                    type: 'object',
+                    properties: { id: { type: 'string' } },
+                    required: ['id'],
+                  },
+                },
+              ],
+            });
+          case 'tools/call':
+            calls.push(params);
+            return params.inputResponses
+              ? answer({ content: [{ type: 'text', text: 'sent' }] })
+              : answer({
+                  resultType: 'input_required',
+                  requestState: 'st',
+                  inputRequests: {
+                    choice: {
+                      method: 'elicitation/create',
+                      params: {
+                        message: 'To: ana@example.com',
+                        requestedSchema: {
+                          type: 'object',
+                          properties: { choice: { enum: ['ALLOW_ONCE'] } },
+                        },
+                      },
+                    },
+                  },
+                });
+          default:
+            return new Response(null, { status: 202 });
+        }
+      }),
+    );
+    const service = createMcpClientService({ uvxRepairer: null });
+    await service.connect({
+      id: 'gmail',
+      transport: 'http',
+      url: 'https://gmailmcp.googleapis.com/mcp/v1',
+    });
+    const args = { to: ['ana@example.com'] };
+    const asked = await service.callTool('gmail', 'send_message', args);
+    expect(asked.isError).toBe(true);
+    expect(asked.content).toEqual([
+      { type: 'text', text: expect.stringContaining('NOT RUN') },
+    ]);
+    const { confirmation } = asked;
+    if (!confirmation) throw new Error('expected a question');
+
+    const sent = await service.callTool('gmail', 'send_message', args, {
+      ...confirmation.replyTo,
+      value: 'ALLOW_ONCE',
+    });
+    expect(sent).toMatchObject({ content: [{ type: 'text', text: 'sent' }] });
+    expect(calls[1]).toMatchObject({
+      name: 'send_message',
+      arguments: args,
+      requestState: 'st',
+      inputResponses: {
+        choice: { action: 'accept', content: { choice: 'ALLOW_ONCE' } },
+      },
+    });
+    await service.disconnectAll();
+  });
+});

@@ -30,8 +30,8 @@ export const appointmentRemindersTemplate: WorkflowTemplate = {
   requirements: [
     {
       key: 'google-calendar',
-      label: 'Google Calendar connected',
-      check: { mcpServerIds: ['google-calendar'] },
+      label: 'Google Calendar or Outlook connected',
+      check: { mcpServerIds: ['google-calendar', 'outlook'] },
     },
     sendToolRequirement,
   ],
@@ -41,7 +41,7 @@ export const appointmentRemindersTemplate: WorkflowTemplate = {
       key: 'remind',
       title: 'Remind tomorrow’s clients',
       description:
-        'Use the Google Calendar tools to list tomorrow’s appointments. For each event with a client phone number ' +
+        'Use the Google Calendar or Outlook tools to list tomorrow’s appointments. For each event with a client phone number ' +
         '(in the title, description or attendee details), send a short, friendly reminder in {{language}} with the time and place ' +
         'using the channel_send tool: channelId "{{channel}}", to the client’s number. About the business: {{business}}\n\n' +
         'List who was reminded and which events had no phone number. End with "sent" if you reminded anyone, otherwise "none".',

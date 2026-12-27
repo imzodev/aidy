@@ -95,6 +95,13 @@ export type {
   ChannelConfig,
 } from './types';
 
+import type {
+  McpSignInCodeStatus,
+  McpSignInResult,
+  StartMcpOAuthRequest,
+  StartMcpOAuthResult,
+} from '@aidyagent/shared-types';
+
 export { ApiRequestError } from '@aidyagent/shared-types';
 export type { UpdateCheckResult, UpdateState } from '@aidyagent/shared-types';
 
@@ -1366,22 +1373,53 @@ export function mcpOAuthOrigin(): string {
 }
 
 /**
- * Begin OAuth sign-in for an MCP server. Returns the authorization URL to
- * open in a popup, or `authorized` when no browser step was needed.
+ * Begin OAuth sign-in for an MCP server, and for other servers of the same
+ * Google account with `also`.
  */
 export async function startMcpOAuth(
   id: string,
-): Promise<
-  { status: 'authorized' } | { status: 'redirect'; authorizationUrl: string }
-> {
+  also: string[] = [],
+): Promise<StartMcpOAuthResult> {
+  const request: StartMcpOAuthRequest = {
+    origin: mcpOAuthOrigin(),
+    ...(also.length > 0 && { also }),
+  };
   const response = await apiFetch(
     `${API_BASE}/api/mcp/servers/${encodeURIComponent(id)}/oauth/start`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ origin: mcpOAuthOrigin() }),
+      body: JSON.stringify(request),
     },
   );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as ApiError;
+    throw new ApiRequestError(response.status, body);
+  }
+  return response.json();
+}
+
+/** How a sign-in with a code is going. */
+export async function getMcpSignInCode(
+  id: string,
+): Promise<McpSignInCodeStatus> {
+  const response = await apiFetch(
+    `${API_BASE}/api/mcp/servers/${encodeURIComponent(id)}/oauth/code`,
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as ApiError;
+    throw new ApiRequestError(response.status, body);
+  }
+  return response.json();
+}
+
+/** Finish a sign-in with the address of the page the browser ended up on. */
+export async function completeMcpOAuth(url: string): Promise<McpSignInResult> {
+  const response = await apiFetch(`${API_BASE}/api/mcp/oauth/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as ApiError;
     throw new ApiRequestError(response.status, body);

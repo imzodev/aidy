@@ -60,7 +60,7 @@ export function parseWhen(
 }
 
 /** The UTC instant of a wall-clock time in `timeZone`. */
-function fromZonedTime(
+export function fromZonedTime(
   [year, month, day, hour, minute, second = 0]: number[],
   timeZone: string,
 ): Date {

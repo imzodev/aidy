@@ -36,6 +36,7 @@ import {
 import type { SessionMessageService } from '../sessions/service.js';
 import type { TaskService } from '../tasks/service.js';
 import { stableArgsKey } from '../tools/approval-policy.js';
+import { connectorName } from '../tools/connector-policy.js';
 import { redactToolArgs } from '../tools/audit-redact.js';
 import { parseApprovalAnswer, withoutAnswerHints } from './answer.js';
 import {
@@ -46,6 +47,7 @@ import {
   buildStepQuestion,
   buildToolQuestion,
   describeRequest,
+  plainYes,
 } from './message.js';
 
 export type ApprovalServiceDeps = {
@@ -377,9 +379,11 @@ export class ApprovalService {
     const found = await this.findAnswered(answer, waiting);
     if (found === null || typeof found === 'string') return found;
 
+    const option = pickedOption(found, answer.choice);
     const result = await this.answer(found, answer.decision, {
       answeredBy: `owner:${message.channelId}`,
       ...(answer.reason !== undefined && { note: answer.reason }),
+      ...(option !== undefined && { option }),
     });
     if (!result.ok) return result.error;
     const { request } = result;
@@ -406,6 +410,13 @@ export class ApprovalService {
       waiting.map((r) => `${r.code}: ${describeRequest(r)}`).join('\n');
     if (answer.code !== undefined) {
       const request = waiting.find((r) => r.code === answer.code);
+      if (answer.choice !== undefined) {
+        // Two numbers are only an answer to a question that lists some.
+        if (!request || !hasConfirmation(request)) return null;
+        return pickedOption(request, answer.choice) === undefined
+          ? `${request.code} has no answer ${answer.choice}. ${this.questionFor(request)}`
+          : request;
+      }
       if (request) return request;
       const closed = await this.deps.store.findByCode(answer.code);
       if (closed) {
@@ -441,10 +452,23 @@ export class ApprovalService {
         error: `"Always" isn't available for ${request.code} (${describeRequest(request)}). Reply "yes ${request.code}" to allow it once.`,
       };
     }
+    const confirmed =
+      decision === 'no' ? undefined : confirmedPayload(payload, by.option);
+    if (confirmed === null) {
+      return {
+        ok: false,
+        code: 'failed',
+        error: `That isn't one of the answers to request ${request.code}.`,
+      };
+    }
     const answered = await this.deps.store.answer(
       request.id,
       decision === 'no' ? 'rejected' : 'approved',
-      by,
+      {
+        answeredBy: by.answeredBy,
+        ...(by.note !== undefined && { note: by.note }),
+        ...(confirmed && { payload: confirmed }),
+      },
     );
     if (!answered) {
       return {
@@ -572,6 +596,15 @@ export class ApprovalService {
       startedBy,
       ...(approved &&
         payload.scope !== 'browser' && { approvedCall: payload.call }),
+      // Aidy's own questions to somebody in the web chat are cards there, so
+      // this is a service's question.
+      ...(inOwnChat &&
+        startedBy.driver === 'web' && {
+          attended: true,
+          ...(startedBy.approvalMode !== undefined && {
+            approvalMode: startedBy.approvalMode,
+          }),
+        }),
       ...(inOwnChat &&
         startedBy.driver !== 'automation' && {
           resumable:
@@ -733,6 +766,13 @@ export class ApprovalService {
           ...(always !== undefined && {
             alwaysLabel: `Always allow ${always}`,
           }),
+          ...(payload.confirmation && {
+            confirmation: {
+              service: connectorName(payload.call.name),
+              question: payload.confirmation.question,
+              options: payload.confirmation.options,
+            },
+          }),
           createdAt: request.createdAt,
           expiresAt: request.expiresAt,
         },
@@ -792,6 +832,42 @@ const isToolWithRule = (
 ): payload is HeldToolRequest =>
   payload.kind === 'tool' && payload.allowRule !== undefined;
 
+const hasConfirmation = (request: ApprovalRequest): boolean =>
+  request.payload.kind === 'tool' && request.payload.confirmation !== undefined;
+
+/** The answer picked by its number in the question. */
+const pickedOption = (
+  request: ApprovalRequest,
+  choice: number | undefined,
+): string | undefined =>
+  choice !== undefined && request.payload.kind === 'tool'
+    ? request.payload.confirmation?.options[choice - 1]?.value
+    : undefined;
+
+/**
+ * The request with the person's answer to the service added to its call.
+ * Undefined if the service didn't ask, null if it didn't offer that answer.
+ */
+function confirmedPayload(
+  payload: ApprovalRequestPayload,
+  picked: string | undefined,
+): HeldToolRequest | undefined | null {
+  if (payload.kind !== 'tool' || !payload.confirmation) return undefined;
+  const { confirmation, call } = payload;
+  const option =
+    picked === undefined
+      ? plainYes(confirmation)
+      : confirmation.options.find((o) => o.value === picked);
+  if (!option) return null;
+  return {
+    ...payload,
+    call: {
+      ...call,
+      confirmation: { ...confirmation.replyTo, value: option.value },
+    },
+  };
+}
+
 const isSameCall = (
   request: ApprovalRequest,
   input: Omit<HeldToolRequest, 'askedBy'>,
@@ -800,5 +876,6 @@ const isSameCall = (
   request.payload.sessionId === input.sessionId &&
   request.payload.agentId === input.agentId &&
   request.payload.call.name === input.call.name &&
+  hasConfirmation(request) === (input.confirmation !== undefined) &&
   stableArgsKey(request.payload.call.arguments) ===
     stableArgsKey(input.call.arguments);

@@ -11,10 +11,26 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type {
+  FetchLike,
+  Transport,
+} from '@modelcontextprotocol/sdk/shared/transport.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { McpServerConfig } from '@aidyagent/config';
-import type { McpAuthStatus } from '@aidyagent/shared-types';
+import {
+  accountOf,
+  type McpAuthStatus,
+  type McpConfirmation,
+  type McpConfirmationReply,
+} from '@aidyagent/shared-types';
+import type { OpenMicrosoftServer } from '../microsoft/connector';
+import {
+  asksBeforeActing,
+  confirmationParams,
+  readConfirmation,
+  withConfirmations,
+} from './confirmation';
 import {
   McpAuthRequiredError,
   usesOAuth,
@@ -67,6 +83,8 @@ export type McpResourceContent = {
 export type McpToolResult = {
   content: Array<McpTextContent | McpImageContent | McpResourceContent>;
   isError?: boolean;
+  /** The service asks the person first, so nothing has run yet. */
+  confirmation?: McpConfirmation;
 };
 
 /**
@@ -102,6 +120,8 @@ export type McpClientServiceOptions = {
    * Without it, such servers cannot connect.
    */
   oauth?: McpOAuthService | undefined;
+  /** Aidy's own Outlook server. Without it, Outlook cannot connect. */
+  openMicrosoft?: OpenMicrosoftServer | undefined;
 };
 
 /**
@@ -115,6 +135,7 @@ export class McpClientService {
   private resolver: EnvPlaceholderResolver;
   private repairUvxEnvironment: UvxEnvironmentRepairer | undefined;
   private oauth: McpOAuthService | undefined;
+  private openMicrosoft: OpenMicrosoftServer | undefined;
   /**
    * OAuth servers whose last connect or tool call was rejected for lack of
    * valid tokens — they stay in "needs sign-in" until a connect succeeds.
@@ -135,6 +156,7 @@ export class McpClientService {
     this.logger = options?.logger;
     this.resolver = options?.resolver ?? new EnvPlaceholderResolver();
     this.oauth = options?.oauth;
+    this.openMicrosoft = options?.openMicrosoft;
     this.repairUvxEnvironment =
       options?.uvxRepairer === null
         ? undefined
@@ -207,6 +229,8 @@ export class McpClientService {
 
     if (transport === 'stdio') {
       await this.connectStdio(serverConfig);
+    } else if (accountOf(serverConfig) === 'microsoft') {
+      await this.connectMicrosoft(serverConfig);
     } else if (transport === 'http') {
       await this.connectHttp(serverConfig);
     } else {
@@ -389,7 +413,11 @@ export class McpClientService {
       const httpTransportOptions: {
         requestInit?: RequestInit;
         authProvider?: McpOAuthClientProvider;
+        fetch?: FetchLike;
       } = {};
+      if (asksBeforeActing(url)) {
+        httpTransportOptions.fetch = withConfirmations();
+      }
       if (resolvedHeaders && Object.keys(resolvedHeaders).length > 0) {
         httpTransportOptions.requestInit = {
           headers: resolvedHeaders,
@@ -454,6 +482,25 @@ export class McpClientService {
         `Failed to connect to MCP server ${id} via HTTP: ${errorMessage}`,
       );
     }
+  }
+
+  /** Connect to the Outlook server that runs inside Aidy. */
+  private async connectMicrosoft(config: McpServerConfig): Promise<void> {
+    const { id } = config;
+    if (!this.openMicrosoft || !(await this.oauth?.hasTokens(id))) {
+      throw new McpAuthRequiredError(id);
+    }
+    const client = new Client({ name: `aidy-${id}`, version: '1.0.0' });
+    await client.connect(await this.openMicrosoft(config));
+    this.connections.set(id, {
+      client,
+      transport: null,
+      tools: [],
+      config,
+      manuallyDisconnected: false,
+    });
+    await this.discoverTools(id);
+    this.authRejected.delete(id);
   }
 
   /**
@@ -529,12 +576,15 @@ export class McpClientService {
   }
 
   /**
-   * Execute a tool call on an MCP server
+   * Execute a tool call on an MCP server. When the service asks the person to
+   * confirm, the result carries its question; the call runs once it is made
+   * again, unchanged, with their answer as `confirmation`.
    */
   async callTool(
     serverId: string,
     toolName: string,
     args: Record<string, unknown>,
+    confirmation?: McpConfirmationReply,
   ): Promise<McpToolResult> {
     const connection = this.connections.get(serverId);
     if (!connection) {
@@ -544,6 +594,22 @@ export class McpClientService {
     this.logger?.debug({ serverId, toolName }, 'Calling MCP tool');
 
     try {
+      const { url } = connection.config;
+      if (url && asksBeforeActing(url)) {
+        // Not `callTool`: it rejects a question as a malformed result.
+        const response = await connection.client.request(
+          {
+            method: 'tools/call',
+            params: {
+              name: toolName,
+              arguments: args,
+              ...(confirmation && confirmationParams(confirmation)),
+            },
+          },
+          CallToolResultSchema,
+        );
+        return withQuestion(response);
+      }
       const response = await connection.client.callTool({
         name: toolName,
         arguments: args,
@@ -693,6 +759,23 @@ export class McpClientService {
     this.connections.delete(serverId);
   }
 }
+
+/**
+ * Turns a question into a result that says nothing ran, for callers that have
+ * no way to ask the person.
+ */
+function withQuestion(response: unknown): McpToolResult {
+  const confirmation = readConfirmation(response);
+  if (confirmation === undefined) return response as McpToolResult;
+  return {
+    content: [{ type: 'text', text: NOT_CONFIRMED }],
+    isError: true,
+    ...(confirmation && { confirmation }),
+  };
+}
+
+const NOT_CONFIRMED =
+  "NOT RUN: the service wants the person to confirm this first, and that can't be done from here.";
 
 /**
  * Create an MCP client service instance

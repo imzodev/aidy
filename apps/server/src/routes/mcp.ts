@@ -16,11 +16,15 @@ import type { AppConfigService } from '../config/service';
 import type { AuthMiddleware } from '../websocket/middleware/auth';
 import type { McpServerConfig, McpSecretValue } from '@aidyagent/config';
 import {
+  accountOf,
   type McpToolWithSchema,
   type McpCatalogEntry,
   type InstallMcpCatalogEntryRequest,
   type CreateMcpServerRequest,
   type UpdateMcpServerRequest,
+  type McpSignInAnswer,
+  type McpSignInResult,
+  type StartMcpOAuthRequest,
 } from '@aidyagent/shared-types';
 import { requireAuth } from '../middleware/require-auth';
 import {
@@ -49,6 +53,7 @@ import {
   usesOAuth,
   type McpOAuthService,
 } from '../mcp/oauth';
+import type { MicrosoftAccounts } from '../microsoft/accounts';
 
 /**
  * Managing MCP servers means running arbitrary local processes (stdio) or
@@ -125,7 +130,7 @@ function authSecretRecord(
  */
 function oauthResultPage(
   origin: string | null,
-  result: { serverId: string | null; success: boolean; error?: string },
+  result: McpSignInResult,
 ): string {
   const message = JSON.stringify({ type: 'aidy:mcp-oauth', ...result })
     // Keep the payload inert inside the <script> element.
@@ -233,6 +238,8 @@ export type McpRoutesOptions = {
   authMiddleware: AuthMiddleware;
   /** OAuth sign-in for remote servers. Absent → OAuth routes return 503. */
   oauth?: McpOAuthService | undefined;
+  /** Sign-in to Microsoft accounts. Absent → Outlook can't be signed in to. */
+  microsoft?: MicrosoftAccounts | undefined;
 };
 
 /**
@@ -242,7 +249,8 @@ export async function registerMcpRoutes(
   fastify: FastifyInstance,
   options: McpRoutesOptions,
 ): Promise<void> {
-  const { mcpService, configService, authMiddleware, oauth } = options;
+  const { mcpService, configService, authMiddleware, oauth, microsoft } =
+    options;
 
   /**
    * Live connection state for a server, used to enrich the persisted config
@@ -300,6 +308,104 @@ export async function registerMcpRoutes(
         failureContext,
       );
     }
+  };
+
+  /** Connects with the tokens of a new sign-in, dropping the old account. */
+  const reconnectSignedIn = async (config: McpServerConfig): Promise<void> => {
+    mcpService.resetAuthState(config.id);
+    await mcpService.disconnect(config.id);
+    await connectIfReady(config, 'MCP server signed in but connection failed');
+  };
+
+  /**
+   * The OAuth app that an installed server of the same account uses, so that
+   * each further one only needs a sign-in.
+   */
+  const installedApp = (
+    entry: Pick<McpCatalogEntry, 'account'>,
+  ): McpServerConfig['auth'] =>
+    entry.account &&
+    configService
+      .getMcpServers()
+      .find((s) => accountOf(s) === entry.account && s.auth?.clientId)?.auth;
+
+  /** Adds that app to a new server, with its secret as it is stored. */
+  const withApp = (
+    auth: NonNullable<McpServerConfig['auth']>,
+    entry: Pick<McpCatalogEntry, 'account'>,
+  ): NonNullable<McpServerConfig['auth']> => {
+    const { clientId, clientSecret } = installedApp(entry) ?? {};
+    return {
+      ...auth,
+      ...(clientId !== undefined && { clientId }),
+      ...(clientSecret !== undefined && { clientSecret }),
+    };
+  };
+
+  /** Finishes a browser sign-in with what the sign-in page sent back. */
+  const finishSignIn = async (
+    answer: McpSignInAnswer,
+  ): Promise<{
+    status: number;
+    origin: string | null;
+    result: McpSignInResult;
+  }> => {
+    const flow =
+      oauth && answer.state ? await oauth.consumeFlowState(answer.state) : null;
+    const fail = (status: number, error: string) => ({
+      status,
+      origin: flow?.origin ?? null,
+      result: { serverId: flow?.serverId ?? null, success: false, error },
+    });
+    if (!oauth || !flow) {
+      return fail(400, 'This sign-in link is invalid or has expired');
+    }
+    const { serverId, origin } = flow;
+    if (answer.error) {
+      return fail(400, answer.error_description ?? answer.error);
+    }
+    if (!answer.code) return fail(400, 'Authorization code missing');
+
+    const serverConfig = configService.getMcpServer(serverId);
+    if (!serverConfig || !usesOAuth(serverConfig)) {
+      return fail(404, `MCP server "${serverId}" no longer exists`);
+    }
+    // One of the others may have been removed in the meantime.
+    const also = flow.also.flatMap(
+      (id) => configService.getMcpServer(id) ?? [],
+    );
+
+    let signedIn: McpServerConfig[];
+    try {
+      signedIn = await oauth.completeAuthorization(
+        serverConfig,
+        answer.code,
+        also,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      fastify.log.warn(
+        { serverId, err: message },
+        'MCP OAuth code exchange failed',
+      );
+      return fail(502, message || 'Token exchange failed');
+    }
+
+    await Promise.all([serverConfig, ...also].map(reconnectSignedIn));
+    const left = [serverConfig, ...also].filter((s) => !signedIn.includes(s));
+    const names = left.map((s) => s.name ?? s.id).join(', ');
+    return {
+      status: 200,
+      origin,
+      result:
+        left.length === 0
+          ? { serverId, success: true }
+          : {
+              serverId,
+              success: false,
+              error: `Access to ${names} wasn't allowed. Sign in again and tick its box to use it.`,
+            },
+    };
   };
 
   /**
@@ -373,6 +479,12 @@ export async function registerMcpRoutes(
     },
   );
 
+  /** Whether only the sign-in is left to connect a catalog entry. */
+  const hasApp = (entry: Pick<McpCatalogEntry, 'setup' | 'account'>): boolean =>
+    entry.setup === 'oauth' ||
+    (entry.account === 'microsoft' && microsoft?.hasSharedApp === true) ||
+    installedApp(entry) !== undefined;
+
   /**
    * GET /mcp/catalog
    *
@@ -386,6 +498,7 @@ export async function registerMcpRoutes(
     const entries: McpCatalogEntry[] = MCP_CATALOG.map((entry) => ({
       ...entry,
       installed: installedIds.has(entry.id),
+      appReady: hasApp(entry),
     }));
     return { entries };
   });
@@ -398,68 +511,16 @@ export async function registerMcpRoutes(
    * issued by /oauth/start is what ties the request to a server. Exchanges
    * the code for tokens, connects the server, and reports back to the UI.
    */
-  fastify.get<{
-    Querystring: {
-      code?: string;
-      state?: string;
-      error?: string;
-      error_description?: string;
-    };
-  }>('/mcp/oauth/callback', async (request, reply) => {
-    const { code, state, error, error_description } = request.query;
-    reply.type('text/html; charset=utf-8');
-
-    const flow = oauth && state ? await oauth.consumeFlowState(state) : null;
-    if (!oauth || !flow) {
-      return reply.status(400).send(
-        oauthResultPage(null, {
-          serverId: null,
-          success: false,
-          error: 'This sign-in link is invalid or has expired',
-        }),
-      );
-    }
-
-    const { serverId, origin } = flow;
-    const fail = (status: number, message: string) =>
-      reply
+  fastify.get<{ Querystring: McpSignInAnswer }>(
+    '/mcp/oauth/callback',
+    async (request, reply) => {
+      const { status, origin, result } = await finishSignIn(request.query);
+      return reply
         .status(status)
-        .send(
-          oauthResultPage(origin, { serverId, success: false, error: message }),
-        );
-
-    if (error) return fail(400, error_description ?? error);
-    if (!code) return fail(400, 'Authorization code missing');
-
-    const serverConfig = configService.getMcpServer(serverId);
-    if (!serverConfig || !usesOAuth(serverConfig)) {
-      return fail(404, `MCP server "${serverId}" no longer exists`);
-    }
-
-    try {
-      await oauth.completeAuthorization(serverConfig, code);
-    } catch (err) {
-      fastify.log.warn(
-        { serverId, err: err instanceof Error ? err.message : String(err) },
-        'MCP OAuth code exchange failed',
-      );
-      return fail(
-        502,
-        err instanceof Error ? err.message : 'Token exchange failed',
-      );
-    }
-
-    // Reconnect with the new tokens (dropping any connection made with the
-    // previous account).
-    mcpService.resetAuthState(serverId);
-    await mcpService.disconnect(serverId);
-    await connectIfReady(
-      serverConfig,
-      'MCP server signed in but connection failed',
-    );
-
-    return reply.send(oauthResultPage(origin, { serverId, success: true }));
-  });
+        .type('text/html; charset=utf-8')
+        .send(oauthResultPage(origin, result));
+    },
+  );
 
   // -----------------------------------------------------------------------
   // All routes below require authentication.
@@ -1015,6 +1076,7 @@ export async function registerMcpRoutes(
 
         // Forget its OAuth credentials so a future server reusing the id
         // doesn't inherit someone else's sign-in.
+        microsoft?.cancel(id);
         if (oauth) {
           await oauth.signOut(id);
           mcpService.resetAuthState(id);
@@ -1212,11 +1274,8 @@ export async function registerMcpRoutes(
             message: `${entry.name} connects by signing in, not with an API key`,
           });
         }
-        if (
-          !useApiKey &&
-          entry.setup === 'oauth-own-app' &&
-          !body.clientId?.trim()
-        ) {
+        const ownApp = !!body.clientId?.trim();
+        if (!useApiKey && !ownApp && !hasApp(entry)) {
           return reply.status(400).send({
             error: 'CLIENT_ID_REQUIRED',
             message: `${entry.name} needs the client ID of an OAuth app you create in the provider's console`,
@@ -1239,6 +1298,7 @@ export async function registerMcpRoutes(
         const serverConfig: McpServerConfig = {
           ...draft,
           ...(draft.auth ? { auth: unmaskAuth(draft.auth, undefined) } : {}),
+          ...(draft.auth && !ownApp && { auth: withApp(draft.auth, entry) }),
           ...(draft.headers
             ? { headers: unmaskRecord(draft.headers, undefined) }
             : {}),
@@ -1268,12 +1328,13 @@ export async function registerMcpRoutes(
      *
      * Begin OAuth sign-in. `origin` is the browser origin of the Aidy
      * UI; the callback URL is built on it so the redirect returns to the
-     * same host. Returns the URL to open in a popup, or `authorized` when no
-     * browser step is needed.
+     * same host. `also` signs in to other servers of the same Google account
+     * at once. Returns the URL to open in a popup, a code to type on
+     * Microsoft's page, or `authorized` when no browser step is needed.
      */
     authRequired.post<{
       Params: { id: string };
-      Body: { origin: string };
+      Body: StartMcpOAuthRequest;
     }>(
       '/mcp/servers/:id/oauth/start',
       {
@@ -1281,7 +1342,14 @@ export async function registerMcpRoutes(
           body: {
             type: 'object',
             required: ['origin'],
-            properties: { origin: { type: 'string', minLength: 1 } },
+            properties: {
+              origin: { type: 'string', minLength: 1 },
+              also: {
+                type: 'array',
+                maxItems: 20,
+                items: { type: 'string', minLength: 1 },
+              },
+            },
           },
         },
       },
@@ -1322,8 +1390,38 @@ export async function registerMcpRoutes(
           });
         }
 
+        const others = new Set(request.body.also ?? []);
+        others.delete(id);
+        const also = [...others].flatMap(
+          (other) => configService.getMcpServer(other) ?? [],
+        );
+        const sameApp = (other: McpServerConfig) =>
+          accountOf(other) === 'google' &&
+          other.auth?.clientId === serverConfig.auth?.clientId;
+        if (
+          also.length < others.size ||
+          (also.length > 0 && ![serverConfig, ...also].every(sameApp))
+        ) {
+          return reply.status(400).send({
+            error: 'INVALID_ALSO',
+            message:
+              'Only Google servers with the same client ID can be signed in to together',
+          });
+        }
+
         try {
-          const result = await oauth.startAuthorization(serverConfig, origin);
+          if (accountOf(serverConfig) === 'microsoft') {
+            if (!microsoft) throw new Error('Microsoft sign-in is unavailable');
+            const code = await microsoft.start(serverConfig, () =>
+              reconnectSignedIn(serverConfig),
+            );
+            return { status: 'code', ...code };
+          }
+          const result = await oauth.startAuthorization(
+            serverConfig,
+            origin,
+            also,
+          );
           if (result.status === 'authorized') {
             mcpService.resetAuthState(id);
             await connectIfReady(
@@ -1347,6 +1445,56 @@ export async function registerMcpRoutes(
     );
 
     /**
+     * GET /mcp/servers/:id/oauth/code
+     *
+     * How a sign-in with a code is going. The UI asks until it is over.
+     */
+    authRequired.get<{ Params: { id: string } }>(
+      '/mcp/servers/:id/oauth/code',
+      async (request) =>
+        microsoft?.status(request.params.id) ?? { status: 'none' },
+    );
+
+    /**
+     * POST /mcp/oauth/complete
+     *
+     * Finish a sign-in with the address of the page the browser ended up on,
+     * for when the provider can't send it back to Aidy's own address.
+     */
+    authRequired.post<{ Body: { url: string } }>(
+      '/mcp/oauth/complete',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['url'],
+            properties: {
+              url: { type: 'string', minLength: 1, maxLength: 8192 },
+            },
+          },
+        },
+      },
+      async (request, reply) => {
+        const query = readQuery(request.body.url);
+        if (!query?.state) {
+          return reply.status(400).send({
+            error: 'INVALID_ADDRESS',
+            message:
+              'That is not the address of the last page. It starts with http://localhost and has "code=" in it.',
+          });
+        }
+        const { status, result } = await finishSignIn(query);
+        if (status !== 200) {
+          return reply.status(status).send({
+            error: 'SIGN_IN_FAILED',
+            message: result.error ?? 'Sign-in failed',
+          });
+        }
+        return result;
+      },
+    );
+
+    /**
      * POST /mcp/servers/:id/oauth/signout
      *
      * Forget the server's stored OAuth credentials and disconnect it.
@@ -1364,6 +1512,7 @@ export async function registerMcpRoutes(
         }
 
         await mcpService.disconnect(id);
+        microsoft?.cancel(id);
         if (oauth) await oauth.signOut(id);
         mcpService.resetAuthState(id);
 
@@ -1371,6 +1520,15 @@ export async function registerMcpRoutes(
       },
     );
   }); // end authRequired plugin
+}
+
+/** What a sign-in page added to an address that somebody pasted. */
+function readQuery(address: string): McpSignInAnswer | undefined {
+  try {
+    return Object.fromEntries(new URL(address.trim()).searchParams);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
