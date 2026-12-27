@@ -1,4 +1,5 @@
 import type {
+  HeldCallAnswer,
   HoldResult,
   RunDriver,
   RunStarter,
@@ -28,10 +29,27 @@ export function heldNotice(
       return `${NOT_RUN} this needs the owner's approval, and they have been asked (request ${code}). ${DONT_WORK_AROUND} Tell the person, in their language, that you need to confirm it and will write back here.`;
     case 'owner_chat':
       return `${NOT_RUN} waiting for the owner's answer to request ${code}.`;
+    case 'web':
+      return `${NOT_RUN} the service asks the person to confirm this, and the question is now shown above the message box (request ${code}). ${DONT_WORK_AROUND} Say briefly that it waits for their answer there; it runs by itself once they allow it.`;
     default:
       return `${NOT_RUN} this needs the owner's approval, and they have been asked (request ${code}). ${DONT_WORK_AROUND} Go on with what doesn't depend on it and say in your answer that this is waiting.`;
   }
 }
+
+/** What a call gives the model once the owner has been asked about it. */
+export const heldAnswer = (
+  held: Extract<HoldResult, { ok: true }>,
+  startedBy: RunStarter,
+  sessionId: string,
+): HeldCallAnswer => ({
+  ok: true,
+  content: heldNotice(held.code, startedBy, sessionId),
+  // The owner is in this very chat: the question is the reply.
+  ...(startedBy.driver === 'owner_chat' &&
+    startedBy.sessionId === sessionId && { endRunWith: held.question }),
+});
+
+export const CONFIRM_NOT_IN_PRIVATE_CHAT = `${NOT_RUN} the service wants the person to confirm this first, which isn't possible in a private chat. ${DONT_WORK_AROUND} Suggest doing it in a normal chat.`;
 
 /** For the other calls of a turn that stopped to ask the owner. */
 export const WAITING_FOR_OWNER_FIRST =

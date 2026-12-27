@@ -40,8 +40,8 @@ export const whatsappLeadBookingTemplate: WorkflowTemplate = {
   requirements: [
     {
       key: 'google-calendar',
-      label: 'Google Calendar connected',
-      check: { mcpServerIds: ['google-calendar'] },
+      label: 'Google Calendar or Outlook connected',
+      check: { mcpServerIds: ['google-calendar', 'outlook'] },
     },
   ],
   trigger: {
@@ -67,7 +67,7 @@ export const whatsappLeadBookingTemplate: WorkflowTemplate = {
       key: 'offer_slots',
       title: 'Offer two slots',
       description:
-        'Use the Google Calendar tools to find two free {{duration}}-minute slots in the next three business days, ' +
+        'Use the Google Calendar or Outlook tools to find two free {{duration}}-minute slots in the next three business days, ' +
         'during business hours. Reply with ONLY the WhatsApp message for the customer, in {{language}}: ' +
         'friendly, short, offering both slots and asking which one works.',
       kind: 'agent',

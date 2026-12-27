@@ -28,13 +28,17 @@ export async function listWaitingApprovals(): Promise<WaitingApprovalDto[]> {
 export async function answerWaitingApproval(
   id: string,
   decision: ApprovalDecision,
+  option?: string,
 ): Promise<void> {
   const response = await fetch(
     `${API_BASE}/api/approvals/requests/${encodeURIComponent(id)}/answer`,
     {
       method: 'POST',
       headers: { ...authHeader(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify({
+        decision,
+        ...(option !== undefined && { option }),
+      }),
     },
   );
   if (response.ok) return;

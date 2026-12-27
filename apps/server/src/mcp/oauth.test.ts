@@ -5,8 +5,8 @@ import {
   McpAuthRequiredError,
   McpOAuthClientProvider,
   McpOAuthService,
-  MCP_OAUTH_CALLBACK_PATH,
 } from './oauth';
+import { MCP_OAUTH_CALLBACK_PATH } from '@aidyagent/shared-types';
 import { EnvPlaceholderResolver } from './placeholder-resolver';
 import { createMcpClientService } from './client';
 import type {
@@ -159,6 +159,7 @@ describe('McpOAuthService', () => {
 
     await expect(service.consumeFlowState(state)).resolves.toEqual({
       serverId: 'notion',
+      also: [],
       origin: ORIGIN,
     });
     await expect(service.consumeFlowState(state)).resolves.toBeNull();
@@ -227,6 +228,118 @@ describe('McpOAuthService', () => {
     expect(provider.authorizationUrl?.searchParams.has('access_type')).toBe(
       false,
     );
+  });
+
+  describe('one Google sign-in for several servers', () => {
+    const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
+    const google = (id: string, ...scopes: string[]): McpServerConfig => ({
+      id,
+      transport: 'http',
+      url: `https://${id}mcp.googleapis.com/mcp/v1`,
+      auth: {
+        type: 'oauth',
+        clientId: 'one-client',
+        scopes: scopes.map(scope),
+      },
+    });
+    const gmail = google('gmail', 'gmail.modify');
+    const drive = google('drive', 'drive.readonly', 'drive.file');
+    const odd = google('a,b', 'gmail.modify', 'documents');
+    let granted: string | undefined;
+
+    beforeEach(() => {
+      granted = undefined;
+      const json = (body: unknown) => Response.json(body);
+      service = new McpOAuthService({
+        store,
+        flowStates,
+        resolver: new EnvPlaceholderResolver({}),
+        fetchFn: async (input) => {
+          const url = String(input);
+          if (url.includes('oauth-protected-resource')) {
+            return json({
+              resource: 'https://gmailmcp.googleapis.com/mcp/v1',
+              authorization_servers: ['https://accounts.google.com'],
+            });
+          }
+          if (url.endsWith('/token')) {
+            return json({
+              access_token: 'g-access',
+              refresh_token: 'g-refresh',
+              token_type: 'Bearer',
+              ...(granted !== undefined && { scope: granted }),
+            });
+          }
+          return json({
+            issuer: 'https://accounts.google.com',
+            authorization_endpoint: 'https://accounts.google.com/auth',
+            token_endpoint: 'https://oauth2.googleapis.com/token',
+            response_types_supported: ['code'],
+            code_challenge_methods_supported: ['S256'],
+          });
+        },
+      });
+    });
+
+    it('asks for everything at once, for no server in particular', async () => {
+      const result = await service.startAuthorization(gmail, ORIGIN, [
+        drive,
+        odd,
+      ]);
+      if (result.status !== 'redirect') throw new Error('expected redirect');
+      expect(result.pasteBack).toBeUndefined();
+      const { searchParams } = new URL(result.authorizationUrl);
+      expect(searchParams.get('scope')?.split(' ')).toEqual(
+        ['gmail.modify', 'drive.readonly', 'drive.file', 'documents'].map(
+          scope,
+        ),
+      );
+      expect(searchParams.has('resource')).toBe(false);
+      await expect(
+        service.consumeFlowState(searchParams.get('state')!),
+      ).resolves.toEqual({
+        serverId: 'gmail',
+        also: ['drive', 'a,b'],
+        origin: ORIGIN,
+      });
+    });
+
+    it('signs in each server that was allowed something', async () => {
+      await store.save('gmail', {
+        tokens: { access_token: 'old', token_type: 'Bearer' },
+      });
+      await service.startAuthorization(drive, ORIGIN, [gmail]);
+      granted = scope('drive.readonly');
+      const signedIn = await service.completeAuthorization(drive, 'code', [
+        gmail,
+      ]);
+      expect(signedIn).toEqual([drive]);
+      expect(await service.hasTokens('drive')).toBe(true);
+      expect(await service.hasTokens('gmail')).toBe(false);
+
+      await service.startAuthorization(drive, ORIGIN, [gmail]);
+      granted = undefined;
+      expect(
+        await service.completeAuthorization(drive, 'code', [gmail]),
+      ).toEqual([drive, gmail]);
+      expect(await store.load('gmail')).toMatchObject({
+        tokens: { refresh_token: 'g-refresh' },
+        redirectUrl: `${ORIGIN}${MCP_OAUTH_CALLBACK_PATH}`,
+      });
+    });
+
+    it('goes through localhost when Google would refuse the address', async () => {
+      const result = await service.startAuthorization(
+        gmail,
+        'http://192.168.1.10:3001',
+      );
+      if (result.status !== 'redirect') throw new Error('expected redirect');
+      expect(result.pasteBack).toBe(true);
+      const { searchParams } = new URL(result.authorizationUrl);
+      expect(searchParams.get('redirect_uri')).toBe(
+        `http://localhost:3001${MCP_OAUTH_CALLBACK_PATH}`,
+      );
+    });
   });
 
   it('re-registers when signing in from a different origin', async () => {

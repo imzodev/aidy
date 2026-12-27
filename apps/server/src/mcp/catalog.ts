@@ -5,17 +5,24 @@
  * here is added to a user's config until they pick it. Every `oauth` entry
  * was checked to publish MCP authorization metadata with a dynamic client
  * registration endpoint, so connecting is a single sign-in. `oauth-own-app`
- * providers (Google) don't allow dynamic registration: the user creates an
- * OAuth client in the provider's console and pastes its ID/secret.
+ * providers (Google, Microsoft) don't allow dynamic registration: they need an
+ * OAuth client from the provider's console. One client serves every entry of
+ * the same `account`, so it is only set up once.
  *
  * Servers that require a provider-approved client (HubSpot, Asana, Box,
  * Shopify, Figma) are deliberately left out until Aidy has one.
  */
 
 import type { McpServerConfig } from '@aidyagent/config';
-import type { McpCatalogEntry } from '@aidyagent/shared-types';
+import {
+  MICROSOFT_GRAPH_URL,
+  type McpCatalogEntry,
+} from '@aidyagent/shared-types';
 
-export type McpCatalogDefinition = Omit<McpCatalogEntry, 'installed'>;
+export type McpCatalogDefinition = Omit<
+  McpCatalogEntry,
+  'installed' | 'appReady'
+>;
 
 export const MCP_CATALOG: readonly McpCatalogDefinition[] = [
   // Productivity
@@ -163,12 +170,13 @@ export const MCP_CATALOG: readonly McpCatalogDefinition[] = [
       'https://dev.wix.com/docs/sdk/articles/use-the-wix-mcp/about-the-wix-mcp',
   },
 
-  // Google Workspace — no dynamic registration; bring your own OAuth client.
+  // Google Workspace. Scopes are the ones each server's guide lists.
   {
     id: 'gmail',
     name: 'Gmail',
     description: 'Read, search, draft and send email.',
     category: 'google',
+    account: 'google',
     setup: 'oauth-own-app',
     url: 'https://gmailmcp.googleapis.com/mcp/v1',
     docsUrl:
@@ -180,17 +188,23 @@ export const MCP_CATALOG: readonly McpCatalogDefinition[] = [
     name: 'Google Calendar',
     description: 'Check availability and manage events.',
     category: 'google',
+    account: 'google',
     setup: 'oauth-own-app',
     url: 'https://calendarmcp.googleapis.com/mcp/v1',
     docsUrl:
       'https://developers.google.com/workspace/guides/configure-mcp-servers',
-    scopes: ['https://www.googleapis.com/auth/calendar'],
+    scopes: [
+      'https://www.googleapis.com/auth/calendar.events',
+      'https://www.googleapis.com/auth/calendar.events.freebusy',
+      'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+    ],
   },
   {
     id: 'google-drive',
     name: 'Google Drive',
     description: 'Search and read files; create new ones.',
     category: 'google',
+    account: 'google',
     setup: 'oauth-own-app',
     url: 'https://drivemcp.googleapis.com/mcp/v1',
     docsUrl:
@@ -198,6 +212,66 @@ export const MCP_CATALOG: readonly McpCatalogDefinition[] = [
     scopes: [
       'https://www.googleapis.com/auth/drive.readonly',
       'https://www.googleapis.com/auth/drive.file',
+    ],
+  },
+  {
+    id: 'google-docs',
+    name: 'Google Docs',
+    description: 'Read, write and edit documents.',
+    category: 'google',
+    account: 'google',
+    setup: 'oauth-own-app',
+    url: 'https://docsmcp.googleapis.com/mcp/v1',
+    docsUrl:
+      'https://developers.google.com/workspace/guides/configure-mcp-servers',
+    scopes: ['https://www.googleapis.com/auth/documents'],
+  },
+  {
+    id: 'google-sheets',
+    name: 'Google Sheets',
+    description: 'Read and update spreadsheets.',
+    category: 'google',
+    account: 'google',
+    setup: 'oauth-own-app',
+    url: 'https://sheetsmcp.googleapis.com/mcp/v1',
+    docsUrl:
+      'https://developers.google.com/workspace/guides/configure-mcp-servers',
+    scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+  },
+  {
+    id: 'google-contacts',
+    name: 'Google Contacts',
+    description: 'Look up people and their contact details.',
+    category: 'google',
+    account: 'google',
+    setup: 'oauth-own-app',
+    url: 'https://people.googleapis.com/mcp/v1',
+    docsUrl:
+      'https://developers.google.com/workspace/guides/configure-mcp-servers',
+    scopes: [
+      'https://www.googleapis.com/auth/contacts.readonly',
+      'https://www.googleapis.com/auth/directory.readonly',
+      'https://www.googleapis.com/auth/userinfo.profile',
+    ],
+  },
+
+  // Microsoft
+  {
+    id: 'outlook',
+    name: 'Outlook',
+    description: 'Email and calendar, for work and personal accounts.',
+    category: 'microsoft',
+    account: 'microsoft',
+    setup: 'oauth-own-app',
+    url: MICROSOFT_GRAPH_URL,
+    docsUrl:
+      'https://learn.microsoft.com/entra/identity-platform/quickstart-register-app',
+    scopes: [
+      'offline_access',
+      'User.Read',
+      'Mail.ReadWrite',
+      'Mail.Send',
+      'Calendars.ReadWrite',
     ],
   },
 

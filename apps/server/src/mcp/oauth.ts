@@ -35,6 +35,14 @@ import type {
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { McpServerConfig } from '@aidyagent/config';
 import {
+  MCP_OAUTH_CALLBACK_PATH,
+  accountOf,
+  googleRedirect,
+  type McpRedirect,
+  type McpSignInFlow,
+  type StartMcpOAuthResult,
+} from '@aidyagent/shared-types';
+import {
   McpOAuthCredentialsRepository,
   type DatabaseClient,
 } from '@aidyagent/db';
@@ -42,9 +50,6 @@ import { getEncryptionService } from '../lib/encryption';
 import { generateState } from '../providers/oauth/pkce';
 import type { OAuthStateStore } from '../providers/oauth/state-store';
 import type { EnvPlaceholderResolver } from './placeholder-resolver';
-
-/** Path (under the `/api` prefix) the authorization server redirects back to. */
-export const MCP_OAUTH_CALLBACK_PATH = '/api/mcp/oauth/callback';
 
 /**
  * `providerId` prefix for MCP rows in the shared `oauth_flow_state` table, so
@@ -60,6 +65,8 @@ export type McpOAuthData = {
   discoveryState?: OAuthDiscoveryState | undefined;
   /** Redirect URL used at sign-in; must match at refresh/re-auth time. */
   redirectUrl?: string | undefined;
+  /** When the access token stops working (epoch ms). Only for Microsoft. */
+  accessExpiresAt?: number | undefined;
 };
 
 /** Persistence for {@link McpOAuthData}, keyed by server id. */
@@ -136,6 +143,8 @@ export function usesOAuth(config: McpServerConfig): boolean {
 export class McpOAuthClientProvider implements OAuthClientProvider {
   /** Set when the SDK wants the user sent to the authorization server. */
   authorizationUrl: URL | undefined;
+  /** Replaces the SDK's choice of the `resource` a token is for. */
+  validateResourceURL?: () => Promise<undefined>;
 
   private constructor(
     private readonly serverId: string,
@@ -144,7 +153,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     private data: McpOAuthData,
     private readonly clientSecret: string | undefined,
     private readonly flowState: string | undefined,
-  ) {}
+  ) {
+    // One Google sign-in covers several servers, so its token isn't asked for
+    // one of them. Google's own sign-in has no such parameter.
+    if (accountOf(config) === 'google') {
+      this.validateResourceURL = async () => undefined;
+    }
+  }
 
   static async create(options: {
     config: McpServerConfig;
@@ -287,10 +302,6 @@ function registeredRedirectUris(info: OAuthClientInformationMixed): string[] {
   return Array.isArray(uris) ? uris.map(String) : [];
 }
 
-export type StartAuthorizationResult =
-  | { status: 'authorized' }
-  | { status: 'redirect'; authorizationUrl: string };
-
 export type McpOAuthServiceOptions = {
   store: McpOAuthStore;
   /** Short-lived `state → server` mapping between start and callback. */
@@ -325,25 +336,21 @@ export class McpOAuthService {
   /**
    * Begin an interactive sign-in. `origin` is the browser origin the UI runs
    * on, so the redirect lands back on the same host whether Aidy is
-   * reached via localhost, an IP, or a domain.
+   * reached via localhost, an IP, or a domain. `also` are other servers of the
+   * same account, for one sign-in that covers them all.
    */
   async startAuthorization(
     config: McpServerConfig,
     origin: string,
-  ): Promise<StartAuthorizationResult> {
+    also: McpServerConfig[] = [],
+  ): Promise<StartMcpOAuthResult> {
     const serverUrl = requireOAuthUrl(config);
-    const redirectUrl = new URL(MCP_OAUTH_CALLBACK_PATH, origin).toString();
+    const { url: redirectUrl, pasteBack } = redirectFor(config, origin);
     const state = generateState();
 
     // Drop stale tokens first: the user asked to sign in, so don't let a
     // still-valid token short-circuit them into the old account.
-    const existing = await this.options.store.load(config.id);
-    if (existing?.tokens) {
-      await this.options.store.save(config.id, {
-        ...existing,
-        tokens: undefined,
-      });
-    }
+    await this.forgetTokens(config.id);
 
     const provider = await McpOAuthClientProvider.create({
       config,
@@ -355,7 +362,7 @@ export class McpOAuthService {
 
     const result = await auth(provider, {
       serverUrl,
-      ...this.scopeOption(config),
+      ...this.scopeOption(config, ...also),
       ...(this.options.fetchFn ? { fetchFn: this.options.fetchFn } : {}),
     });
     if (result === 'AUTHORIZED') return { status: 'authorized' };
@@ -367,7 +374,9 @@ export class McpOAuthService {
 
     const codeVerifier = provider.codeVerifier();
     await this.options.flowStates.put(state, {
-      providerId: `${FLOW_STATE_PREFIX}${config.id}`,
+      providerId: `${FLOW_STATE_PREFIX}${[config, ...also]
+        .map((server) => encodeURIComponent(server.id))
+        .join(',')}`,
       codeVerifier,
       codeChallenge: createHash('sha256')
         .update(codeVerifier)
@@ -380,40 +389,81 @@ export class McpOAuthService {
     return {
       status: 'redirect',
       authorizationUrl: provider.authorizationUrl.toString(),
+      ...(pasteBack && { pasteBack }),
     };
   }
 
   /**
-   * Resolve the server a callback's `state` belongs to. The state is
+   * Resolve the servers a callback's `state` belongs to. The state is
    * single-use: it's deleted here, so a replayed callback is rejected.
    */
-  async consumeFlowState(
-    state: string,
-  ): Promise<{ serverId: string; origin: string } | null> {
+  async consumeFlowState(state: string): Promise<McpSignInFlow | null> {
     const flow = await this.options.flowStates.get(state);
     if (!flow || !flow.providerId.startsWith(FLOW_STATE_PREFIX)) return null;
     await this.options.flowStates.delete(state);
-    return {
-      serverId: flow.providerId.slice(FLOW_STATE_PREFIX.length),
-      origin: new URL(flow.redirectUri).origin,
-    };
+    const [serverId = '', ...also] = flow.providerId
+      .slice(FLOW_STATE_PREFIX.length)
+      .split(',')
+      .map(decodeURIComponent);
+    return { serverId, also, origin: new URL(flow.redirectUri).origin };
   }
 
-  /** Exchange the authorization code from the callback for tokens. */
+  /**
+   * Exchange the authorization code from the callback for tokens. Returns the
+   * servers that are signed in: on Google's page people can leave out part of
+   * what was asked for.
+   */
   async completeAuthorization(
     config: McpServerConfig,
     authorizationCode: string,
-  ): Promise<void> {
+    also: McpServerConfig[] = [],
+  ): Promise<McpServerConfig[]> {
     const provider = await this.createProvider(config);
     const result = await auth(provider, {
       serverUrl: requireOAuthUrl(config),
       authorizationCode,
-      ...this.scopeOption(config),
+      ...this.scopeOption(config, ...also),
       ...(this.options.fetchFn ? { fetchFn: this.options.fetchFn } : {}),
     });
     if (result !== 'AUTHORIZED') {
       throw new Error(`Sign-in for MCP server ${config.id} did not complete`);
     }
+    if (accountOf(config) !== 'google') return [config];
+
+    const { redirectUrl } = provider;
+    const tokens = provider.tokens();
+    const granted = tokens?.scope?.split(' ');
+    // Part of the access is enough: some of it, like looking up colleagues,
+    // isn't offered to every account.
+    const signedIn = [config, ...also].filter(({ auth }) => {
+      const wanted = auth?.scopes ?? [];
+      return (
+        !granted ||
+        wanted.length === 0 ||
+        wanted.some((scope) => granted.includes(scope))
+      );
+    });
+    // Each server keeps its own copy, so one can be signed out by itself.
+    // Google's refresh tokens stay valid when they are used.
+    for (const server of [config, ...also]) {
+      if (!signedIn.includes(server)) {
+        await this.forgetTokens(server.id);
+      } else if (server !== config) {
+        const existing = await this.options.store.load(server.id);
+        await this.options.store.save(server.id, {
+          ...existing,
+          tokens,
+          redirectUrl,
+        });
+      }
+    }
+    return signedIn;
+  }
+
+  private async forgetTokens(serverId: string): Promise<void> {
+    const existing = await this.options.store.load(serverId);
+    if (!existing?.tokens) return;
+    await this.options.store.save(serverId, { ...existing, tokens: undefined });
   }
 
   /** Forget all stored credentials for a server. */
@@ -430,11 +480,19 @@ export class McpOAuthService {
     )?.['clientSecret'];
   }
 
-  private scopeOption(config: McpServerConfig): { scope?: string } {
-    const scopes = config.auth?.scopes;
-    return scopes && scopes.length > 0 ? { scope: scopes.join(' ') } : {};
+  private scopeOption(...servers: McpServerConfig[]): { scope?: string } {
+    const scopes = new Set(servers.flatMap((s) => s.auth?.scopes ?? []));
+    return scopes.size > 0 ? { scope: [...scopes].join(' ') } : {};
   }
 }
+
+const redirectFor = (config: McpServerConfig, origin: string): McpRedirect =>
+  accountOf(config) === 'google'
+    ? googleRedirect(origin)
+    : {
+        url: new URL(MCP_OAUTH_CALLBACK_PATH, origin).toString(),
+        pasteBack: false,
+      };
 
 function requireOAuthUrl(config: McpServerConfig): string {
   if (!usesOAuth(config) || !config.url) {

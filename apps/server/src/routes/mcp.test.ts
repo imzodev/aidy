@@ -11,6 +11,7 @@ import type { McpServerConfig } from '@aidyagent/config';
 import { EnvPlaceholderResolver } from '../mcp/placeholder-resolver';
 import { encryptSecret } from '../mcp/secret-crypto';
 import type { McpOAuthService } from '../mcp/oauth';
+import type { MicrosoftAccounts } from '../microsoft/accounts';
 
 // ---------------------------------------------------------------------------
 // Helpers / stubs
@@ -139,6 +140,7 @@ async function buildApp(
   configService: AppConfigService,
   authMiddleware: AuthMiddleware = mockAuthMiddleware,
   oauth?: McpOAuthService,
+  microsoft?: MicrosoftAccounts,
 ): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   await app.register(cors, { origin: '*' });
@@ -151,6 +153,7 @@ async function buildApp(
         configService,
         authMiddleware,
         oauth,
+        microsoft,
       });
     },
     { prefix: '/api' },
@@ -1278,10 +1281,12 @@ describe('MCP Routes', () => {
         })),
         consumeFlowState: vi.fn(async (state: string) =>
           state === 'abc'
-            ? { serverId: 'notion', origin: 'http://localhost:5173' }
+            ? { serverId: 'notion', also: [], origin: 'http://localhost:5173' }
             : null,
         ),
-        completeAuthorization: vi.fn(async () => {}),
+        completeAuthorization: vi.fn(async (config: McpServerConfig) => [
+          config,
+        ]),
         signOut: vi.fn(async () => {}),
       } as unknown as McpOAuthService;
       app = await buildApp(
@@ -1319,6 +1324,7 @@ describe('MCP Routes', () => {
       expect(oauth.startAuthorization).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'notion' }),
         'http://localhost:5173',
+        [],
       );
     });
 
@@ -1362,6 +1368,7 @@ describe('MCP Routes', () => {
       expect(oauth.completeAuthorization).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'notion' }),
         'the-code',
+        [],
       );
       expect(mcpService.connect).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'notion' }),
@@ -1446,6 +1453,183 @@ describe('MCP Routes', () => {
   });
 
   // -------------------------------------------------------------------------
+  describe('Google and Microsoft accounts', () => {
+    const headers = { authorization: 'Bearer test-token' };
+    const account = (id: string, url: string, clientId = 'cid') =>
+      makeServerConfig({
+        id,
+        name: id.toUpperCase(),
+        transport: 'http',
+        command: undefined,
+        args: undefined,
+        url,
+        auth: {
+          type: 'oauth',
+          clientId,
+          clientSecret: { kind: 'inline', value: encryptSecret('s') },
+        },
+      });
+    const gmail = account('gmail', 'https://gmailmcp.googleapis.com/mcp/v1');
+    const drive = account(
+      'google-drive',
+      'https://drivemcp.googleapis.com/mcp/v1',
+    );
+    const other = account(
+      'other-app',
+      'https://docsmcp.googleapis.com/mcp/v1',
+      'another',
+    );
+    const outlook = account('outlook', 'https://graph.microsoft.com/v1.0');
+    let oauth: McpOAuthService;
+    let microsoft: MicrosoftAccounts;
+    let onSignedIn: (() => Promise<void>) | undefined;
+
+    const post = (url: string, payload: object = {}) =>
+      app.inject({ method: 'POST', url: `/api/mcp${url}`, headers, payload });
+    const origin = 'http://192.168.1.10:3001';
+
+    beforeEach(async () => {
+      configService = makeConfigService([gmail, drive, other, outlook]);
+      mcpService = makeMcpService();
+      oauth = {
+        startAuthorization: vi.fn(async () => ({
+          status: 'redirect',
+          authorizationUrl: 'https://accounts.google.com/auth',
+          pasteBack: true,
+        })),
+        consumeFlowState: vi.fn(async (state: string) =>
+          state === 'abc'
+            ? {
+                serverId: 'gmail',
+                also: ['google-drive', 'removed'],
+                origin: 'http://localhost:3001',
+              }
+            : null,
+        ),
+        completeAuthorization: vi.fn(
+          async (config: McpServerConfig, _code: string, also) => [
+            config,
+            ...also,
+          ],
+        ),
+        signOut: vi.fn(async () => {}),
+      } as unknown as McpOAuthService;
+      onSignedIn = undefined;
+      microsoft = {
+        hasSharedApp: true,
+        start: vi.fn(async (_config, done: () => Promise<void>) => {
+          onSignedIn = done;
+          return {
+            userCode: 'ABCD1234',
+            verificationUrl: 'https://microsoft.com/devicelogin',
+            expiresAt: '2026-01-01T00:15:00.000Z',
+          };
+        }),
+        status: vi.fn(() => ({ status: 'waiting' })),
+        cancel: vi.fn(),
+      } as unknown as MicrosoftAccounts;
+      app = await buildApp(
+        mcpService,
+        configService,
+        mockAuthMiddleware,
+        oauth,
+        microsoft,
+      );
+    });
+
+    it('sets up an account once for all of its integrations', async () => {
+      const catalog = await app.inject({ url: '/api/mcp/catalog' });
+      const ready = (id: string) =>
+        catalog.json().entries.find((e: { id: string }) => e.id === id)
+          .appReady;
+      expect(ready('google-calendar')).toBe(true);
+      expect(ready('outlook')).toBe(true);
+      expect(ready('notion')).toBe(true);
+
+      const res = await post('/catalog/google-calendar/install');
+      expect(res.statusCode).toBe(201);
+      expect(configService.getMcpServer('google-calendar')?.auth).toEqual({
+        type: 'oauth',
+        clientId: 'cid',
+        clientSecret: gmail.auth?.clientSecret,
+        scopes: expect.arrayContaining([
+          'https://www.googleapis.com/auth/calendar.events',
+        ]),
+      });
+    });
+
+    it('signs in to several Google servers of one app together', async () => {
+      const res = await post('/servers/gmail/oauth/start', {
+        origin,
+        also: ['google-drive', 'gmail'],
+      });
+      expect(res.json()).toMatchObject({ status: 'redirect', pasteBack: true });
+      expect(oauth.startAuthorization).toHaveBeenCalledWith(gmail, origin, [
+        drive,
+      ]);
+      for (const also of [['other-app'], ['outlook'], ['missing']]) {
+        const refused = await post('/servers/gmail/oauth/start', {
+          origin,
+          also,
+        });
+        expect(refused.statusCode).toBe(400);
+      }
+    });
+
+    it('finishes with the pasted address of the last page', async () => {
+      const res = await post('/oauth/complete', {
+        url: ' http://localhost:3001/api/mcp/oauth/callback?state=abc&code=4%2F0 ',
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ serverId: 'gmail', success: true });
+      expect(oauth.completeAuthorization).toHaveBeenCalledWith(gmail, '4/0', [
+        drive,
+      ]);
+      expect(mcpService.connect).toHaveBeenCalledWith(gmail);
+      expect(mcpService.connect).toHaveBeenCalledWith(drive);
+
+      for (const url of [
+        'nope',
+        'http://localhost:3001/',
+        'http://x/?state=z',
+      ]) {
+        const wrong = await post('/oauth/complete', { url });
+        expect(wrong.statusCode).toBe(400);
+      }
+    });
+
+    it('says which part was not allowed', async () => {
+      vi.mocked(oauth.completeAuthorization).mockResolvedValueOnce([gmail]);
+      const res = await post('/oauth/complete', {
+        url: 'http://localhost:3001/?state=abc&code=x',
+      });
+      expect(res.json()).toMatchObject({
+        success: false,
+        error: expect.stringContaining('GOOGLE-DRIVE'),
+      });
+    });
+
+    it('gives a code for Microsoft and connects once it was typed', async () => {
+      const res = await post('/servers/outlook/oauth/start', { origin });
+      expect(res.json()).toMatchObject({
+        status: 'code',
+        userCode: 'ABCD1234',
+      });
+      expect(oauth.startAuthorization).not.toHaveBeenCalled();
+
+      const status = await app.inject({
+        url: '/api/mcp/servers/outlook/oauth/code',
+        headers,
+      });
+      expect(status.json()).toEqual({ status: 'waiting' });
+      await onSignedIn?.();
+      expect(mcpService.connect).toHaveBeenCalledWith(outlook);
+
+      await post('/servers/outlook/oauth/signout');
+      expect(microsoft.cancel).toHaveBeenCalledWith('outlook');
+    });
+  });
+
   describe('integrations catalog', () => {
     beforeEach(async () => {
       configService = makeConfigService([makeServerConfig({ id: 'notion' })]);

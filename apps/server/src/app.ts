@@ -97,6 +97,8 @@ import {
 import { createMcpClientService } from './mcp/client';
 import { EnvPlaceholderResolver } from './mcp/placeholder-resolver';
 import { DbMcpOAuthStore, McpOAuthService, usesOAuth } from './mcp/oauth';
+import { AIDY_MICROSOFT_APP_ID, MicrosoftAccounts } from './microsoft/accounts';
+import { createMicrosoftConnector } from './microsoft/connector';
 import { DbOAuthStateStore } from './providers/oauth/state-store';
 import { createProviderServices } from './providers';
 import { SessionMessageService } from './sessions/service';
@@ -338,21 +340,37 @@ export async function buildApp() {
   );
   // OAuth sign-in for remote MCP servers persists tokens in the DB, so it's
   // only available when one is configured.
-  const mcpOAuth = dbAdapter
-    ? new McpOAuthService({
-        store: new DbMcpOAuthStore(
-          dbAdapter.client as import('@aidyagent/db').DatabaseClient,
-        ),
-        flowStates: new DbOAuthStateStore(
-          dbAdapter.client as import('@aidyagent/db').DatabaseClient,
-        ),
-        resolver: mcpResolver,
+  const mcpOAuthStore = dbAdapter
+    ? new DbMcpOAuthStore(
+        dbAdapter.client as import('@aidyagent/db').DatabaseClient,
+      )
+    : undefined;
+  const mcpOAuth =
+    dbAdapter && mcpOAuthStore
+      ? new McpOAuthService({
+          store: mcpOAuthStore,
+          flowStates: new DbOAuthStateStore(
+            dbAdapter.client as import('@aidyagent/db').DatabaseClient,
+          ),
+          resolver: mcpResolver,
+        })
+      : undefined;
+  const microsoftAccounts = mcpOAuthStore
+    ? new MicrosoftAccounts({
+        store: mcpOAuthStore,
+        sharedClientId: env.AIDY_MICROSOFT_CLIENT_ID || AIDY_MICROSOFT_APP_ID,
       })
     : undefined;
   const mcpService = createMcpClientService({
     logger: pinoLog,
     resolver: mcpResolver,
     oauth: mcpOAuth,
+    openMicrosoft:
+      microsoftAccounts &&
+      createMicrosoftConnector({
+        accounts: microsoftAccounts,
+        getTimezone: () => configService.getConfig().defaults.timezone ?? 'UTC',
+      }),
   });
 
   // Create workspace service before sessionService so it can be injected into builtin tools
@@ -1356,6 +1374,7 @@ export async function buildApp() {
           configService,
           authMiddleware,
           oauth: mcpOAuth,
+          microsoft: microsoftAccounts,
         }),
       );
 

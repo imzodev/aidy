@@ -38,6 +38,7 @@ import {
   type HeldToolCall,
   type HeldToolRequest,
   type HoldResult,
+  type McpConfirmation,
   type MessageMediaNotes,
   type OutgoingChannelFile,
   type RunBudgetExceeded,
@@ -58,7 +59,10 @@ import {
   matchesAllowRule,
   suggestAllowRule,
 } from '../tools/approval-policy.js';
-import { describeCallArgs } from '../tools/connector-policy.js';
+import {
+  describeCallArgs,
+  quoteConfirmation,
+} from '../tools/connector-policy.js';
 import type { MediaShareResult } from '../tools/media/share';
 import { resolveChatFile } from '../tools/media/chat-file.js';
 import { describeDocument } from '../documents/describe.js';
@@ -105,10 +109,11 @@ import {
   approvedCallTurn,
 } from './approved-call.js';
 import {
+  CONFIRM_NOT_IN_PRIVATE_CHAT,
   OWNER_ONLY_REFUSAL,
   WAITING_FOR_OWNER_FIRST,
   blockedByAgentSetting,
-  heldNotice,
+  heldAnswer,
   refusedWithoutOwner,
 } from '../approvals/notices.js';
 import { ToolCallGuard } from './tool-call-guard.js';
@@ -3055,6 +3060,16 @@ export class SessionMessageService {
               // `workspace://` path as the canonical form (the strict
               // resolver throws on missing files so it stays loud).
               let mcpResult: McpToolResult | undefined;
+              const confirmation = replayed?.confirmation;
+              const callConnector = async (args: Record<string, unknown>) =>
+                confirmation
+                  ? this.mcp?.callTool(
+                      mcpServerId,
+                      mcpToolName,
+                      args,
+                      confirmation,
+                    )
+                  : this.mcp?.callTool(mcpServerId, mcpToolName, args);
               if (this.workspace && containsWorkspaceFileRef(forwardedArgs)) {
                 try {
                   const resolvedArgs = await resolveWorkspaceFileRefs(
@@ -3062,11 +3077,7 @@ export class SessionMessageService {
                     this.workspace,
                     agentId,
                   );
-                  mcpResult = await this.mcp?.callTool(
-                    mcpServerId,
-                    mcpToolName,
-                    resolvedArgs,
-                  );
+                  mcpResult = await callConnector(resolvedArgs);
                 } catch (e) {
                   toolIsError = true;
                   mcpResult = {
@@ -3100,11 +3111,7 @@ export class SessionMessageService {
                       'MCP tool call had bare workspace-relative paths; resolved as data: URIs. The model should use workspace:// prefix per the system prompt.',
                     );
                   }
-                  mcpResult = await this.mcp?.callTool(
-                    mcpServerId,
-                    mcpToolName,
-                    resolvedArgs,
-                  );
+                  mcpResult = await callConnector(resolvedArgs);
                 } catch (e) {
                   toolIsError = true;
                   mcpResult = {
@@ -3117,9 +3124,8 @@ export class SessionMessageService {
                   };
                 }
               } else {
-                mcpResult = await this.mcp
-                  ?.callTool(mcpServerId, mcpToolName, forwardedArgs)
-                  .catch((e: unknown) => {
+                mcpResult = await callConnector(forwardedArgs).catch(
+                  (e: unknown) => {
                     toolIsError = true;
                     return {
                       content: [
@@ -3129,7 +3135,31 @@ export class SessionMessageService {
                         },
                       ],
                     };
-                  });
+                  },
+                );
+              }
+
+              // The service wants the person to confirm: nothing has run yet.
+              if (mcpResult?.confirmation) {
+                const asked = await this.askToConfirm({
+                  sessionId: input.sessionId,
+                  agentId,
+                  call: tc,
+                  confirmation: mcpResult.confirmation,
+                  startedBy,
+                  reasoningContent: finalReasoningContent,
+                });
+                if (asked.ok) ownerQuestion = asked.endRunWith;
+                return {
+                  interrupt: undefined,
+                  toolContent: asked.ok
+                    ? asked.content
+                    : `Error: ${asked.error}`,
+                  toolIsError: !asked.ok,
+                  absolutePathFromTool,
+                  mediaShareFromTool,
+                  persistedImages,
+                };
               }
 
               // Persist any inline image the tool returned into the agent
@@ -4069,15 +4099,58 @@ export class SessionMessageService {
         };
       }
       audit('approval_requested');
-      const answer: HeldCallAnswer = {
-        ok: true,
-        content: heldNotice(held.code, startedBy, sessionId),
-        // The owner is in this very chat: the question is the reply.
-        ...(driver === 'owner_chat' &&
-          startedBy.sessionId === sessionId && { endRunWith: held.question }),
-      };
-      return answer;
+      return heldAnswer(held, startedBy, sessionId);
     });
+  }
+
+  /**
+   * Puts a service's own question to the person. Aidy never answers it for
+   * them, not even when the agent may act without asking: whoever runs the
+   * service wants a person to decide.
+   */
+  private async askToConfirm(params: {
+    sessionId: string;
+    agentId: string;
+    call: { name: string; arguments: Record<string, unknown> };
+    confirmation: McpConfirmation;
+    startedBy: RunStarter;
+    reasoningContent: string | undefined;
+  }): Promise<HeldCallAnswer | { ok: false; error: string }> {
+    const { sessionId, agentId, call, confirmation, startedBy } = params;
+    // Requests are stored, and nothing of a private chat may be.
+    if (this.isEphemeral(sessionId) || this.isEphemeral(startedBy.sessionId)) {
+      return { ok: false, error: CONFIRM_NOT_IN_PRIVATE_CHAT };
+    }
+    const held = await this.askOwner({
+      kind: 'tool',
+      sessionId,
+      agentId,
+      call: {
+        name: call.name,
+        arguments: call.arguments,
+        ...(params.reasoningContent !== undefined && {
+          reasoningContent: params.reasoningContent,
+        }),
+      },
+      scope: 'call',
+      startedBy,
+      title: describeCallTitle(call.name),
+      details: quoteConfirmation(confirmation.message),
+      confirmation,
+    });
+    this.recordToolAudit?.({
+      sessionId,
+      agentId,
+      toolName: call.name,
+      event: held.ok ? 'approval_requested' : 'blocked',
+      args: redactToolArgs(call.name, call.arguments),
+    });
+    return held.ok
+      ? heldAnswer(held, startedBy, sessionId)
+      : {
+          ok: false,
+          error: refusedWithoutOwner(held.reason, startedBy.driver),
+        };
   }
 
   /** The file a held call would send, if it sends one. */

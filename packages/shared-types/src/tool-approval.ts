@@ -7,6 +7,8 @@
  * grant.
  */
 
+import type { McpConfirmationReply } from './mcp.js';
+
 /** Id prefix of the approval card spec; the rest is the grant id. */
 export const TOOL_APPROVAL_UI_PREFIX = 'tool-approval-';
 
@@ -159,6 +161,8 @@ export type HeldToolCall = {
    * where a tool call comes without it.
    */
   reasoningContent?: string;
+  /** The person's answer to the service's own question about this call. */
+  confirmation?: McpConfirmationReply;
 };
 
 /** A pending or resolved approval request. */

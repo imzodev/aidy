@@ -9,7 +9,7 @@ import {
 } from './shared.js';
 
 /**
- * Every hour: sort new email and leave reply drafts in Gmail. Nothing is
+ * Every hour: sort new email and leave reply drafts in Gmail or Outlook. Nothing is
  * sent; you review the drafts and get a WhatsApp nudge when there are any.
  */
 export const inboxTriageTemplate: WorkflowTemplate = {
@@ -17,7 +17,7 @@ export const inboxTriageTemplate: WorkflowTemplate = {
   version: 1,
   name: 'Inbox triage + reply drafts',
   description:
-    'Every hour sorts new email, writes reply drafts in Gmail (never sends), and tells you on WhatsApp what needs you.',
+    'Every hour sorts new email, writes reply drafts in Gmail or Outlook (never sends), and tells you on WhatsApp what needs you.',
   category: 'ops',
   inputs: [
     {
@@ -35,8 +35,8 @@ export const inboxTriageTemplate: WorkflowTemplate = {
   requirements: [
     {
       key: 'gmail',
-      label: 'Gmail connected',
-      check: { mcpServerIds: ['gmail'] },
+      label: 'Gmail or Outlook connected',
+      check: { mcpServerIds: ['gmail', 'outlook'] },
     },
     sendToolRequirement,
   ],
@@ -46,8 +46,8 @@ export const inboxTriageTemplate: WorkflowTemplate = {
       key: 'triage',
       title: 'Sort and draft',
       description:
-        'Use the Gmail tools to read unread email from the last hour. {{instructions}}\n\n' +
-        'For each email that needs a reply, create a Gmail draft reply (do NOT send). ' +
+        'Use the Gmail or Outlook tools to read unread email from the last hour. {{instructions}}\n\n' +
+        'For each email that needs a reply, create a draft reply (do NOT send). ' +
         'List each email as: sender — subject — what you did. End with "drafts" if you created any, otherwise "nothing".',
       kind: 'agent',
       agent: '{{agent}}',
@@ -55,7 +55,7 @@ export const inboxTriageTemplate: WorkflowTemplate = {
     {
       key: 'notify',
       title: 'Tell you',
-      description: `Write a short WhatsApp message in {{language}} saying how many reply drafts are waiting in Gmail and for whom. ${TELL_OWNER}`,
+      description: `Write a short WhatsApp message in {{language}} saying how many reply drafts are waiting in the mailbox and for whom. ${TELL_OWNER}`,
       kind: 'agent',
       agent: '{{agent}}',
     },

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { mcpServerConfigSchema } from '@aidyagent/config';
+import { accountOf } from '@aidyagent/shared-types';
 import { MCP_CATALOG, catalogServerConfig, findCatalogEntry } from './catalog';
 
 describe('MCP catalog', () => {
@@ -14,6 +15,13 @@ describe('MCP catalog', () => {
       expect(mcpServerConfigSchema.safeParse(config).success).toBe(true);
       expect(config.url?.startsWith('https://')).toBe(true);
       expect(config.auth?.type).toBe('oauth');
+    }
+  });
+
+  it('knows which account an entry belongs to by its address', () => {
+    for (const entry of MCP_CATALOG) {
+      expect(accountOf(catalogServerConfig(entry))).toBe(entry.account);
+      expect(entry.setup === 'oauth-own-app').toBe(entry.account !== undefined);
     }
   });
 

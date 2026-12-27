@@ -222,7 +222,9 @@ export function connectorAllowsRule(toolName: string): boolean {
   );
 }
 
-function connectorName(server: string): string {
+/** E.g. "Gmail", for a server's id or one of its tools. */
+export function connectorName(serverOrTool: string): string {
+  const server = serverOrTool.split('::')[0] ?? serverOrTool;
   return (
     findCatalogEntry(server)?.name ??
     splitWords(server)
@@ -235,6 +237,26 @@ function connectorName(server: string): string {
 export function describeConnectorCall(toolName: string): string {
   const [server, tool] = splitToolName(toolName);
   return `Use ${connectorName(server)}: ${toolWords(server, tool).join(' ')}`;
+}
+
+const CONFIRMATION_SHOWN_MAX = 2_000;
+
+/**
+ * What a service says about the call it wants confirmed. It repeats text a
+ * stranger may have written, so it is quoted like the arguments are.
+ */
+export function quoteConfirmation(message: string): string {
+  const text = message
+    .replace(/\r\n?/g, '\n')
+    .replace(INVISIBLE, '')
+    .replace(/\*\*(.+?)\*\*/g, '*$1*')
+    .trim();
+  const shown = text.slice(0, CONFIRMATION_SHOWN_MAX);
+  const rest = text.length - shown.length;
+  return [
+    ...shown.split('\n').map((line) => `> ${line}`),
+    ...(rest > 0 ? [`(+${rest} characters not shown)`] : []),
+  ].join('\n');
 }
 
 const VALUE_SHOWN_MAX = 600;

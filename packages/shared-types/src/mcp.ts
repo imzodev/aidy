@@ -160,6 +160,39 @@ export type ImportMcpServersRequest = {
   mcpServers: Record<string, McpServerImportEntry>;
 };
 
+/** One of the answers a service offers when it asks the person to confirm. */
+export type McpConfirmationOption = { value: string; label: string };
+
+/** Says where in the service's question the chosen answer goes. */
+export type McpConfirmationTarget = {
+  /** Opaque; sent back exactly as it came. */
+  requestState?: string;
+  /** Key of the question among the service's `inputRequests`. */
+  request: string;
+  field: string;
+};
+
+/** The person's answer, sent along when the same call is made again. */
+export type McpConfirmationReply = McpConfirmationTarget & { value: string };
+
+/**
+ * A service's own question before it runs a call: Google asks one before an
+ * email goes to somebody else, for example. Nothing has run yet.
+ */
+export type McpConfirmation = {
+  /** What would happen, in the service's words. */
+  message: string;
+  question: string;
+  /** The answers that let it run. Refusing means not calling again. */
+  options: McpConfirmationOption[];
+  replyTo: McpConfirmationTarget;
+};
+
+/**
+ * Accounts whose integrations share one setup and, for Google, one sign-in.
+ */
+export type McpAccount = 'google' | 'microsoft';
+
 /**
  * How connecting a catalog integration works:
  * - `oauth`: one click — the server registers Aidy automatically
@@ -173,6 +206,7 @@ export type McpCatalogCategory =
   | 'payments'
   | 'marketing'
   | 'google'
+  | 'microsoft'
   | 'developer';
 
 /**
@@ -196,7 +230,9 @@ export type McpCatalogEntry = {
   description: string;
   category: McpCatalogCategory;
   setup: McpCatalogSetup;
-  /** Remote MCP endpoint. */
+  /** Set for integrations that belong to a Google or Microsoft account. */
+  account?: McpAccount | undefined;
+  /** Remote MCP endpoint, or the service's API when Aidy has its own tools. */
   url: string;
   /** Provider docs for this MCP server / creating the OAuth app. */
   docsUrl: string;
@@ -206,11 +242,16 @@ export type McpCatalogEntry = {
   apiKey?: McpCatalogApiKeyOption | undefined;
   /** Whether a server with this id is already configured. */
   installed: boolean;
+  /**
+   * For `oauth-own-app` entries: an OAuth app is already set up, so only the
+   * sign-in is left.
+   */
+  appReady: boolean;
 };
 
 /** Body of POST /mcp/catalog/:id/install. */
 export type InstallMcpCatalogEntryRequest = {
-  /** Required for `oauth-own-app` entries. */
+  /** Required for `oauth-own-app` entries, unless one is `appReady`. */
   clientId?: string | undefined;
   clientSecret?: string | undefined;
   /**
@@ -218,4 +259,114 @@ export type InstallMcpCatalogEntryRequest = {
    * with an `apiKey` option.
    */
   apiKey?: string | undefined;
+};
+
+/** What the integrations gallery asks to connect. */
+export type McpCatalogConnectRequest = InstallMcpCatalogEntryRequest & {
+  /** At least one. More than one only for the same Google account. */
+  entries: McpCatalogEntry[];
+};
+
+/** Props of the form that sets up a Google or Microsoft app once. */
+export type McpAccountSetupProps = {
+  account: McpAccount;
+  /** Integrations of the account that aren't connected yet. */
+  entries: McpCatalogEntry[];
+  /** The one that was picked. */
+  picked: McpCatalogEntry;
+  /** Origin that sign-in pages send the browser back to. */
+  origin: string;
+  connecting: boolean;
+  onConnect: (request: McpCatalogConnectRequest) => void;
+  onBack: () => void;
+};
+
+/** A sign-in that needs something from the person in Aidy too. */
+export type McpPendingSignIn = {
+  serverId: string;
+  serverName: string;
+} & (
+  | { kind: 'code'; code: McpSignInCode }
+  /** They paste the address of the page they ended up on. */
+  | { kind: 'paste' }
+);
+
+/** Props of the dialog for such a sign-in. */
+export type McpSignInDialogProps = {
+  signIn: McpPendingSignIn;
+  /** The sign-in is over; `error` says what still isn't right. */
+  onDone: (error?: string) => void;
+  /** Starts over, e.g. because the code has expired. */
+  onRetry: () => void;
+  onClose: () => void;
+};
+
+/** Where a sign-in page sends the browser afterwards. */
+export type McpRedirect = {
+  url: string;
+  /** The person has to paste the address of that page into Aidy. */
+  pasteBack: boolean;
+};
+
+/** Body of POST /mcp/servers/:id/oauth/start. */
+export type StartMcpOAuthRequest = {
+  /** Origin of the browser the UI runs in. */
+  origin: string;
+  /** Other servers of the same account to sign in to at the same time. */
+  also?: string[] | undefined;
+};
+
+/** How the person signs in, once a sign-in was started. */
+export type StartMcpOAuthResult =
+  /** Nothing left to do. */
+  | { status: 'authorized' }
+  | {
+      status: 'redirect';
+      authorizationUrl: string;
+      /**
+       * The service can't send the browser back to this address, so the person
+       * copies the address of the page they end up on into Aidy.
+       */
+      pasteBack?: boolean;
+    }
+  /** They type a short code on the service's page. */
+  | ({ status: 'code' } & McpSignInCode);
+
+/** A code to type on the service's sign-in page. */
+export type McpSignInCode = {
+  userCode: string;
+  verificationUrl: string;
+  /** ISO time after which the code no longer works. */
+  expiresAt: string;
+};
+
+/** How a sign-in with a code is going. */
+export type McpSignInCodeStatus = {
+  status: 'none' | 'waiting' | 'signed_in' | 'failed';
+  error?: string | undefined;
+};
+
+/** Which sign-in a callback belongs to. */
+export type McpSignInFlow = {
+  serverId: string;
+  /** Other servers of the account that the same sign-in is for. */
+  also: string[];
+  /** Origin of the callback, which is where the UI runs. */
+  origin: string;
+};
+
+/** What a sign-in page adds to the address it sends the browser back to. */
+export type McpSignInAnswer = {
+  code?: string | undefined;
+  state?: string | undefined;
+  error?: string | undefined;
+  error_description?: string | undefined;
+};
+
+/** What came of a browser sign-in. */
+export type McpSignInResult = {
+  /** The server the sign-in was started from; null if it isn't known. */
+  serverId: string | null;
+  success: boolean;
+  error?: string | undefined;
 };

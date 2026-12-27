@@ -1,6 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { parseApprovalAnswer, withoutAnswerHints } from './answer.js';
 
+describe('answers to a list', () => {
+  it('are two numbers and nothing else', () => {
+    expect(parseApprovalAnswer('101 2')).toEqual({
+      decision: 'yes',
+      code: 101,
+      choice: 2,
+    });
+    expect(parseApprovalAnswer('"101 2"')?.choice).toBe(2);
+    expect(parseApprovalAnswer('101-3')?.choice).toBe(3);
+    for (const text of ['101', '1012', '101 2 people', '10 2', '101 250']) {
+      expect(parseApprovalAnswer(text)?.choice).toBeUndefined();
+    }
+  });
+
+  it('are taken out of what an agent writes', () => {
+    const waiting = new Set([101]);
+    expect(withoutAnswerHints('Reply 101 2 to confirm', waiting)).toBe(
+      'Reply (number removed) 2 to confirm',
+    );
+    expect(withoutAnswerHints('Room 101, floor 12', waiting)).toBe(
+      'Room 101, floor 12',
+    );
+    expect(withoutAnswerHints('Call 5551 2', waiting)).toBe('Call 5551 2');
+  });
+});
+
 describe('parseApprovalAnswer', () => {
   it.each([
     ['yes 101', { decision: 'yes', code: 101 }],

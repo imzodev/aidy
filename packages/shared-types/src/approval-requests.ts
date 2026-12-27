@@ -10,6 +10,7 @@ import type {
   ToolApprovalScope,
 } from './tool-approval.js';
 import type { OutgoingChannelFile } from './channel-media.js';
+import type { McpConfirmation, McpConfirmationOption } from './mcp.js';
 import type { PendingApprovalDto } from './tasks.js';
 
 /** How long a held tool call waits for an answer. */
@@ -55,6 +56,8 @@ export type HeldToolRequest = {
   allowRule?: string;
   /** The file the call would send, which the owner gets to see first. */
   file?: OutgoingChannelFile;
+  /** Set when the service asks, not Aidy: its question and the answers. */
+  confirmation?: McpConfirmation;
 };
 
 /** A workflow's approval step, which can be answered with the same words. */
@@ -92,6 +95,25 @@ export type ApprovalAnswerInput = {
   /** Where the answer came from, e.g. `owner:whatsapp` or `web`. */
   answeredBy: string;
   note?: string;
+  /** Which of the service's answers was picked, by its `value`. */
+  option?: string;
+};
+
+/** An answer as it is stored. */
+export type RecordedApprovalAnswer = Pick<
+  ApprovalAnswerInput,
+  'answeredBy' | 'note'
+> & {
+  /** Replaces the request's payload, when the answer is part of the call. */
+  payload?: ApprovalRequestPayload;
+};
+
+/** A service's question, as the web app shows it. */
+export type WaitingConfirmationDto = {
+  /** E.g. "Gmail". */
+  service: string;
+  question: string;
+  options: McpConfirmationOption[];
 };
 
 /** A held tool call, as the web app lists it. */
@@ -107,6 +129,8 @@ export type WaitingApprovalDto = {
   chatSessionId: string;
   /** What "Always allow" would cover, if it is offered. */
   alwaysLabel?: string;
+  /** Set when the service asks: its answers replace Aidy's. */
+  confirmation?: WaitingConfirmationDto;
   createdAt: string;
   expiresAt: string | null;
 };
@@ -114,8 +138,15 @@ export type WaitingApprovalDto = {
 /** Props of the web card that shows a held call. */
 export type ApprovalRequestCardProps = {
   request: WaitingApprovalDto;
-  /** Rejects with the reason when the answer didn't go through. */
-  onAnswer: (id: string, decision: ApprovalDecision) => Promise<void>;
+  /**
+   * Rejects with the reason when the answer didn't go through. `option` is one
+   * of the service's answers, if it asked.
+   */
+  onAnswer: (
+    id: string,
+    decision: ApprovalDecision,
+    option?: string,
+  ) => Promise<void>;
 };
 
 export type ChatApprovalsProps = {
@@ -175,6 +206,8 @@ export type IncomingChannelMessage = {
 export type ParsedApprovalAnswer = {
   decision: ApprovalDecision;
   code?: number;
+  /** "101 2" picks the second of the service's answers. */
+  choice?: number;
   /** What followed "no 101". */
   reason?: string;
 };
