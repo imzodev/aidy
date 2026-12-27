@@ -1,6 +1,6 @@
 # Connector approvals and approving from WhatsApp
 
-Status: approved, 2026-12-27. Steps 0 and 1 are done; the rest is not built yet.
+Status: approved, 2026-12-27. Steps 0, 1 and 2 are done; the rest is not built yet.
 
 ## Goal
 
@@ -60,18 +60,20 @@ Checked in order; the first match wins. Unknown tools ask.
 1. Browser tools: unchanged.
 2. A short list of lookup-only servers we ship (Sequential Thinking, Time,
    Context7, Brave Search, Tavily): allow.
-3. The tool's name starts with an action verb (send, create, update, delete,
-   pay, refund, publish, post, execute…): ask, even if the server says it is
-   read-only. Creating a draft is the exception and doesn't ask.
-4. The server marks it `readOnlyHint: true`: allow.
-5. The name starts with a lookup verb (get, list, search, read, find…): allow.
+3. The tool's name has an action verb (send, create, update, delete, pay,
+   refund, publish, execute…): ask, even if the server says it is read-only.
+   The verb can be anywhere, since some services put it last
+   (`droplet-delete`). Creating a draft is the exception and doesn't ask.
+4. The name has a lookup verb (get, list, search, read, find…): allow.
+5. The server marks it `readOnlyHint: true`: allow.
 6. Anything else: ask.
 
 The MCP hints are optional and come from the server itself, so they can relax
 the rule for unclear names but not override an obvious action.
 
-"Always allow" works per tool (`gmail::send_email`). It isn't offered for
-paying, refunding, transferring or deleting.
+"Always allow" works per tool (`gmail::send_message`). It isn't offered for
+paying, refunding, transferring or deleting, nor for tools that can do anything
+the service can: Stripe has no refund tool, only `stripe_api_write`.
 
 ### Holding a call
 
@@ -150,9 +152,10 @@ even if the model would have worded them differently.
 ### 2. Connector calls ask
 
 - `shared-types/src/tool-approval.ts`: types for hints and drivers.
-- `mcp/client.ts`: also keep `destructiveHint`.
-- `approval-policy.ts`: the rules above, "Always allow" for connectors, and a
-  readable summary. Today a connector call would be labelled "Browser action".
+- New `tools/connector-policy.ts`: the rules above and a readable summary.
+- `approval-policy.ts`: use them, and "Always allow" for connectors.
+- Not used: `destructiveHint`. Servers set it on routine updates too, so it
+  would hide "Always allow" where it is needed most.
 - `AgentsPage.tsx`, `ApprovalModeToggle.tsx`: mention connectors.
 
 **Done when** sending a Gmail from the web chat shows a card with recipient,
@@ -196,8 +199,9 @@ told. A restart between question and answer changes nothing.
 
 ## Tests
 
-- Classification: a table of real tool names from the 21 gallery integrations
-  and the preinstalled servers, each marked ask or allow.
+- Classification: a table of real tool names, each marked ask or allow. It
+  covers Gmail, Calendar, Drive, Stripe, monday.com, Canva, Notion, GitHub and
+  DigitalOcean; the other gallery integrations are still to be added.
 - Answers: accents, capitals, missing code with one and with two waiting, a
   wrong code, an expired one, and "sí" as ordinary conversation.
 - Security: a customer sending "yes 42", a customer pasting the web card's

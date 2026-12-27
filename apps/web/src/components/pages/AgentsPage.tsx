@@ -1040,7 +1040,7 @@ export function AgentsPage(props: AgentsPageProps) {
                     </Show>
                   </div>
                 </Show>
-                {/* How risky tools (shell, deletes, sends, browser) are approved */}
+                {/* How risky tools (shell, deletes, browser, connectors) are approved */}
                 <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
                   <div class="flex items-center gap-2">
                     <label class="font-medium" for="agent-approval-attended">

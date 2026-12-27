@@ -3525,12 +3525,21 @@ export class SessionMessageService {
 
   /**
    * Whether a tool only reads state. MCP tools count only when their server
-   * declares `readOnlyHint`; unknown tools are assumed to write.
+   * declares `readOnlyHint` and the name doesn't say otherwise; unknown tools
+   * are assumed to write.
    */
   private isReadOnlyTool(name: string): boolean {
     if (READ_ONLY_BUILTIN_TOOLS.has(name) || name === TOOL_SEARCH_NAME) {
       return true;
     }
+    return (
+      this.hasReadOnlyHint(name) &&
+      classifyToolCall(name, true).mode === 'allow'
+    );
+  }
+
+  /** Whether an MCP tool's server declares that it only reads. */
+  private hasReadOnlyHint(name: string): boolean {
     const [serverId, toolName] = name.split('::');
     if (!serverId || !toolName || !this.mcp) return false;
     return (
@@ -3714,7 +3723,7 @@ export class SessionMessageService {
     reasoningContent: string | undefined,
   ): BuiltinTool | undefined {
     if (!callable) return undefined;
-    const policy = classifyToolCall(tc.name);
+    const policy = classifyToolCall(tc.name, this.hasReadOnlyHint(tc.name));
     if (policy.mode === 'allow') return undefined;
     // A code check is approved for the commands it would run, not for the
     // model's arguments: the same commands then run without asking again.

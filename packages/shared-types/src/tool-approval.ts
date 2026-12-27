@@ -47,6 +47,7 @@ export const ALLOW_RULE_MAX_LENGTH = 300;
  *   not chained, piped, redirected or substituted.
  * - `code_check`, `git_push`, `workspace_delete`, `channel_send`: the tool.
  * - `browser`: clicking, typing and other page interaction.
+ * - `<server>::<tool>`: that connector tool.
  */
 export type AgentToolApproval = {
   attended?: ToolApprovalMode | undefined;
@@ -74,6 +75,8 @@ export function describeAllowRule(rule: string): string {
   if (exec) return `shell: ${exec[1] ?? ''}`;
   if (rule === 'browser') return 'browser actions';
   if (rule === 'code_check') return 'code checks';
+  const [server, tool] = rule.split('::');
+  if (server && tool) return `${server}: ${tool.replace(/[_-]+/g, ' ')}`;
   return rule.replace(/_/g, ' ');
 }
 
