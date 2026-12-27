@@ -186,6 +186,10 @@ export const AgentSchema = z.object({
         .array(z.string().min(1).max(ALLOW_RULE_MAX_LENGTH))
         .max(AGENT_ALLOW_RULES_MAX)
         .optional(),
+      customerAllow: z
+        .array(z.string().min(1).max(ALLOW_RULE_MAX_LENGTH))
+        .max(AGENT_ALLOW_RULES_MAX)
+        .optional(),
     })
     .optional(),
   // Graceful stop: past either limit the agent wraps up with a summary.

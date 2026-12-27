@@ -28,6 +28,7 @@ import type { WorkflowTriggersRepository } from '../repositories/workflow-trigge
 import type { SessionChannelsRepository } from '../repositories/session-channels';
 import type { ToolAuditRepository } from '../repositories/tool-audit';
 import type { RunSpansRepository } from '../repositories/run-spans';
+import type { ApprovalRequestsRepository } from '../repositories/approval-requests';
 import { z } from 'zod';
 
 /**
@@ -259,6 +260,7 @@ export type WorkflowTriggersStore = WorkflowTriggersRepository;
 export type SessionChannelsStore = SessionChannelsRepository;
 export type ToolAuditStore = ToolAuditRepository;
 export type RunSpansStore = RunSpansRepository;
+export type ApprovalRequestsStore = ApprovalRequestsRepository;
 export type AddonsStore = AddonsRepository;
 export type MemoriesStore = MemoriesRepository;
 export type MemoryLearningStateStore = MemoryLearningStateRepository;
@@ -284,6 +286,7 @@ export type DatabaseRepositories = {
   sessionChannels: SessionChannelsStore;
   toolAudit: ToolAuditStore;
   runSpans: RunSpansStore;
+  approvalRequests: ApprovalRequestsStore;
   addons: AddonsStore;
   memories: MemoriesStore;
   memoryLearningState: MemoryLearningStateStore;

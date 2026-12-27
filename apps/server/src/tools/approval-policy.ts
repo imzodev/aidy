@@ -6,10 +6,22 @@ import {
   TOOL_APPROVAL_TTL_MS,
   TOOL_APPROVAL_UI_PREFIX,
   describeAllowRule,
+  type RunDriver,
   type ToolApprovalClass,
   type ToolApprovalGrant,
   type UiSpec,
 } from '@aidyagent/shared-types';
+import {
+  connectorAllowsRule,
+  connectorNeedsApproval,
+  describeCallArgs,
+  describeConnectorCall,
+} from './connector-policy.js';
+
+const bareToolName = (toolName: string): string => {
+  const i = toolName.indexOf('::');
+  return i === -1 ? toolName : toolName.slice(i + 2);
+};
 
 /** Native tools that act outside the chat and are held for approval. */
 const NATIVE_ASK = new Set([
@@ -18,6 +30,22 @@ const NATIVE_ASK = new Set([
   'channel_send',
   'git_push',
 ]);
+
+/**
+ * Also held in a chat with a customer: they start work that runs later without
+ * asking, or change what Aidy does. Otherwise a customer could get an action
+ * done through a task, a pulse or a new agent.
+ */
+const CUSTOMER_ASK =
+  /^(tasks|task_schedules|pulses|workflow|addon|skill|agents?)_(\w+_)?(create|update|delete|execute|trigger|resume|pause|run|graph|template|appearance)$/;
+
+/** Reports the person's decision; a customer or an automation has none. */
+const OWNER_ONLY = new Set(['workflow_approval_resolve']);
+
+/** A tool that only works when the owner is the one in the chat. */
+export const isOwnerOnlyCall = (toolName: string, driver: RunDriver): boolean =>
+  OWNER_ONLY.has(toolName) &&
+  (driver === 'customer_chat' || driver === 'automation');
 
 /** Browser tools that click, type or otherwise change a page. */
 const BROWSER_INTERACT = new Set([
@@ -39,18 +67,36 @@ const BROWSER_PER_CALL = new Set([
   'browser_run_code_unsafe',
 ]);
 
+/** An MCP tool (`server::tool`) that isn't one of the browser's. */
+const isConnectorTool = (toolName: string): boolean =>
+  toolName.includes('::') && !bareToolName(toolName).startsWith('browser_');
+
 /**
  * Decides whether a tool call needs the person's approval. MCP tools are named
- * `server::tool`; reading a page (navigate, snapshot, screenshot…) and every
- * other tool stay allowed.
+ * `server::tool`; reading a page (navigate, snapshot, screenshot…), looking
+ * something up through a connector and every other native tool stay allowed.
+ * `readOnlyHint` is what the MCP server says about its tool.
  */
-export function classifyToolCall(toolName: string): ToolApprovalClass {
+export function classifyToolCall(
+  toolName: string,
+  readOnlyHint = false,
+  driver: RunDriver = 'web',
+): ToolApprovalClass {
   if (NATIVE_ASK.has(toolName)) return { mode: 'ask', scope: 'call' };
+  if (driver === 'customer_chat' && CUSTOMER_ASK.test(toolName)) {
+    return { mode: 'ask', scope: 'call' };
+  }
   // Linters and test runners execute the repo's own code.
   if (toolName === 'code_check') return { mode: 'ask', scope: 'checks' };
-  const bare = toolName.includes('::') ? toolName.split('::')[1]! : toolName;
+  const bare = bareToolName(toolName);
   if (BROWSER_PER_CALL.has(bare)) return { mode: 'ask', scope: 'call' };
   if (BROWSER_INTERACT.has(bare)) return { mode: 'ask', scope: 'browser' };
+  if (
+    isConnectorTool(toolName) &&
+    connectorNeedsApproval(toolName, readOnlyHint)
+  ) {
+    return { mode: 'ask', scope: 'call' };
+  }
   return { mode: 'allow' };
 }
 
@@ -112,11 +158,6 @@ const EXACT_ONLY_GIT = new Set([
   'worktree',
 ]);
 
-const bareToolName = (toolName: string): string => {
-  const i = toolName.indexOf('::');
-  return i === -1 ? toolName : toolName.slice(i + 2);
-};
-
 const shellCommand = (args: Record<string, unknown>): string | undefined => {
   const command = args['command'];
   return typeof command === 'string' && command.trim()
@@ -155,12 +196,15 @@ function suggestExecRule(command: string): string | undefined {
 /**
  * The "always allow" rule the approval card offers for this call, or
  * undefined when it offers none (code-running browser tools, overlong
- * commands).
+ * commands, connector tools that pay, delete or can do anything).
  */
 export function suggestAllowRule(
   toolName: string,
   args: Record<string, unknown>,
 ): string | undefined {
+  if (CUSTOMER_ASK.test(toolName)) {
+    return toolName.endsWith('_delete') ? undefined : toolName;
+  }
   const policy = classifyToolCall(toolName);
   if (policy.mode === 'allow') return undefined;
   if (toolName === 'exec_run') {
@@ -170,6 +214,12 @@ export function suggestAllowRule(
   }
   if (policy.scope === 'browser') return 'browser';
   if (policy.scope === 'checks') return toolName;
+  if (isConnectorTool(toolName)) {
+    return connectorAllowsRule(toolName) &&
+      toolName.length <= ALLOW_RULE_MAX_LENGTH
+      ? toolName
+      : undefined;
+  }
   // Per-call browser tools run arbitrary code: never allowed for good.
   return NATIVE_ASK.has(toolName) ? toolName : undefined;
 }
@@ -260,9 +310,28 @@ export function describeToolCall(
   if (toolName === 'channel_send') {
     return `Send a message through a channel: ${clipCounted(str('text') ?? str('message') ?? stableArgsKey(args), 1_000)}`;
   }
-  const bare = toolName.includes('::') ? toolName.split('::')[1]! : toolName;
+  if (isConnectorTool(toolName)) return describeConnectorCall(toolName);
+  const bare = bareToolName(toolName);
   const target = str('element') ?? str('ref') ?? str('text') ?? str('key');
   return `Browser action "${bare}"${target ? ` on "${clip(target, 120)}"` : ''}`;
+}
+
+const NATIVE_TITLES: Record<string, string> = {
+  exec_run: 'Run a shell command',
+  code_check: "Run the project's own checks",
+  workspace_delete: 'Delete from the workspace',
+  git_push: 'Push to a git remote',
+  channel_send: 'Send a message through a channel',
+};
+
+/**
+ * What a call does, using none of its arguments: they can hold text a stranger
+ * wrote, which must not end up in the server's own wording.
+ */
+export function describeCallTitle(toolName: string): string {
+  if (isConnectorTool(toolName)) return describeConnectorCall(toolName);
+  const words = bareToolName(toolName).replace(/[^A-Za-z0-9]+/g, ' ');
+  return NATIVE_TITLES[toolName] ?? `Use ${words.trim()}`;
 }
 
 /**
@@ -275,6 +344,7 @@ export function buildApprovalSpec(
   args: Record<string, unknown>,
 ): UiSpec {
   const what = describeToolCall(toolName, args);
+  const details = isConnectorTool(toolName) ? describeCallArgs(args) : '';
   const scopeNote =
     grant.scope === 'browser'
       ? 'Approving lets the agent interact with pages in the browser for about 10 minutes.'
@@ -286,7 +356,7 @@ export function buildApprovalSpec(
     title: `Allow: ${clip(what, 90)}`,
     root: {
       type: 'approval',
-      summary: `${what}\n\nThis needs your approval. ${scopeNote}`,
+      summary: `${what}${details && `\n\n${details}`}\n\nThis needs your approval. ${scopeNote}`,
       approveLabel: 'Allow',
       rejectLabel: 'Deny',
       ...(grant.allowRule && {
@@ -383,10 +453,15 @@ export class ApprovalGrants {
       grant.expiresAt = this.now() + CHECKS_APPROVAL_WINDOW_MS;
     }
     if (grant.scope === 'browser') {
-      this.browserUntil.set(sessionId, this.now() + BROWSER_APPROVAL_WINDOW_MS);
+      this.openBrowserWindow(sessionId);
       this.grants.delete(grantId);
     }
     return grant;
+  }
+
+  /** Lets a session interact with pages for a few minutes. */
+  openBrowserWindow(sessionId: string): void {
+    this.browserUntil.set(sessionId, this.now() + BROWSER_APPROVAL_WINDOW_MS);
   }
 
   /**

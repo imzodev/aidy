@@ -1,6 +1,10 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { SessionMessageService } from '../sessions/service.js';
 import { stripThinking as stripThinkingBlocks } from '../lib/message.js';
+import type {
+  IncomingChannelMessage,
+  RunDriver,
+} from '@aidyagent/shared-types';
 
 /**
  * Build a session key namespaced by channel type, channel id, and sender.
@@ -90,6 +94,19 @@ export type ChannelWorkflowTriggers = {
   }): Promise<string | null>;
 };
 
+/**
+ * Approvals in a chat (implemented by ApprovalService and AssistantService).
+ */
+export type ChannelApprovals = {
+  /**
+   * Handles the owner's answer to an approval request. Returns the reply (''
+   * for none), or null when the message is ordinary chat.
+   */
+  handleAnswer(message: IncomingChannelMessage): Promise<string | null>;
+  /** Whether the owner or someone else wrote it. */
+  driverOf(message: IncomingChannelMessage): RunDriver;
+};
+
 /** Where a channel conversation's replies go (see `session_channels`). */
 export type SessionRoute = {
   sessionId: string;
@@ -139,6 +156,9 @@ export async function handleInboundChannelMessage(params: {
   replyTarget?: string;
   /** Remember which chat this session replies to (for later messages). */
   recordRoute?: ((route: SessionRoute) => Promise<void>) | undefined;
+  approvals?: ChannelApprovals | undefined;
+  /** A one-to-one chat. Only there can the owner be told from others. */
+  direct?: boolean;
 }): Promise<string | null> {
   const {
     channelType,
@@ -166,6 +186,27 @@ export async function handleInboundChannelMessage(params: {
     },
     `${channelType}: message received`,
   );
+  const incoming: IncomingChannelMessage = {
+    channelId,
+    senderIds: candidateIds,
+    target: params.replyTarget ?? '',
+    direct: params.direct === true,
+    text,
+  };
+  // 0. The owner's answer to an approval request never reaches an agent.
+  //    Before the allowlist, since the owner may not be on it.
+  if (params.approvals) {
+    try {
+      const reply = await params.approvals.handleAnswer(incoming);
+      if (reply !== null) return reply;
+    } catch (err) {
+      logger.error(
+        { err, channelType, channelId },
+        `${channelType}: approval answer check failed; answering as chat`,
+      );
+    }
+  }
+
   // 1. Allowlist gate. An empty/absent allowlist allows everyone — matching
   //    the channel UI ("leave empty to allow everyone"). A non-empty allowlist
   //    restricts to the listed ids, matched against any of the sender's id
@@ -229,6 +270,7 @@ export async function handleInboundChannelMessage(params: {
     content: text,
     agentId,
     resumable: 'channel',
+    ...(params.approvals && { driver: params.approvals.driverOf(incoming) }),
   });
 
   if (!result.ok) {

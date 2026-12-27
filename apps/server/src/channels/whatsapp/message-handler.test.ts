@@ -108,6 +108,69 @@ describe('handleInboundWhatsAppMessage', () => {
     expect(mockSessionService.submitMessageNonStreaming).toHaveBeenCalled();
   });
 
+  it('tells one-to-one chats from groups, where anyone could answer', async () => {
+    const seen: Array<[string, boolean]> = [];
+    for (const replyTarget of [
+      '15551234567@s.whatsapp.net',
+      '99887766@lid',
+      '120363@g.us',
+      '15551234567@broadcast',
+    ]) {
+      await handleInboundWhatsAppMessage({
+        ...baseParams,
+        replyTarget,
+        approvals: {
+          handleAnswer: async (m) => {
+            seen.push([m.target, m.direct]);
+            return null;
+          },
+          driverOf: (m) => (m.direct ? 'owner_chat' : 'customer_chat'),
+        },
+      });
+    }
+    expect(seen).toEqual([
+      ['15551234567@s.whatsapp.net', true],
+      ['99887766@lid', true],
+      ['120363@g.us', false],
+      ['15551234567@broadcast', false],
+    ]);
+    expect(
+      mockSessionService.submitMessageNonStreaming,
+    ).toHaveBeenLastCalledWith(
+      expect.objectContaining({ driver: 'customer_chat' }),
+    );
+  });
+
+  it('an answer to an approval request never reaches the agent', async () => {
+    const approvals = (reply: string) => ({
+      handleAnswer: async () => reply,
+      driverOf: () => 'owner_chat' as const,
+    });
+    for (const reply of ['Approved', '']) {
+      expect(
+        await handleInboundWhatsAppMessage({
+          ...baseParams,
+          allowlist: ['someone-else'],
+          approvals: approvals(reply),
+        }),
+      ).toBe(reply);
+    }
+    expect(mockSessionService.submitMessageNonStreaming).not.toHaveBeenCalled();
+  });
+
+  it('answers as usual when the approval check fails', async () => {
+    const reply = await handleInboundWhatsAppMessage({
+      ...baseParams,
+      approvals: {
+        handleAnswer: async () => {
+          throw new Error('database is locked');
+        },
+        driverOf: () => 'customer_chat',
+      },
+    });
+    expect(reply).toBe('Hello human!');
+  });
+
   it('returns null and logs error when agent invocation fails', async () => {
     mockSessionService.submitMessageNonStreaming.mockResolvedValue({
       ok: false,

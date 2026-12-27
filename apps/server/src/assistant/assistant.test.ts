@@ -440,7 +440,11 @@ describe('assistant', { timeout: 20000 }, () => {
 
     it('tells the owner about approvals and failures', async () => {
       await assistant.onWorkflowEvent(
-        { type: 'approval.waiting', subtask: { title: 'Approve quote' } },
+        {
+          type: 'approval.waiting',
+          run: { taskId: 't1' },
+          subtask: { id: 's1', title: 'Approve quote' },
+        },
         'Quotes',
       );
       await assistant.onWorkflowEvent(

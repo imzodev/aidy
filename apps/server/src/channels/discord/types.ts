@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type {
+  ChannelApprovals,
   ChannelWorkflowTriggers,
   SessionRoute,
 } from '../message-handler.js';
@@ -18,4 +19,13 @@ export type DiscordChannelDeps = {
   getWorkflowTriggers?: () => ChannelWorkflowTriggers | undefined;
   /** Remember which chat a session replies to. */
   recordSessionRoute?: (route: SessionRoute) => Promise<void>;
+  getApprovals?: () => ChannelApprovals | undefined;
+  /** Checks a message just before it is sent, and may change it. */
+  beforeSend?: (
+    channelId: string,
+    target: string,
+    text: string,
+  ) => Promise<string>;
+  /** Told about every message sent, after it went out. */
+  onSent?: (channelId: string, target: string, text: string) => void;
 };

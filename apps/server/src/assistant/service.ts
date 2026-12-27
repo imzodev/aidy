@@ -4,7 +4,11 @@ import type {
   SessionChannelsStore,
 } from '@aidyagent/db';
 import type { OwnerConfig } from '@aidyagent/config';
-import type { PulseDelivery } from '@aidyagent/shared-types';
+import type {
+  HeldWorkflowStep,
+  PulseDelivery,
+  RunDriver,
+} from '@aidyagent/shared-types';
 import type { createLogger } from '../lib/logger';
 import { stripThinking } from '../lib/message';
 import type { PromptContext } from '../prompts/build-system-prompt';
@@ -39,6 +43,8 @@ export type AssistantServiceDeps = {
    * runs…), as plain text lines.
    */
   getBriefingFacts?: () => Promise<string[]>;
+  /** Asks the owner to approve a workflow step by replying to the message. */
+  askAboutStep?: (step: Omit<HeldWorkflowStep, 'kind'>) => Promise<void>;
   logger: ReturnType<typeof createLogger>;
   /** For tests. */
   now?: () => Date;
@@ -125,6 +131,52 @@ export class AssistantService {
     );
   }
 
+  /**
+   * Whether a message was written by the owner themselves, which is what
+   * approving takes. Only in a one-to-one chat: `isOwner` also matches the
+   * chat, which in a group or server channel would be anyone there.
+   */
+  isOwnerSender(message: {
+    channelId: string;
+    senderIds: string[];
+    target: string;
+    direct: boolean;
+  }): boolean {
+    return (
+      message.direct &&
+      message.senderIds.some((id) =>
+        this.isOwner(message.channelId, id, message.target),
+      )
+    );
+  }
+
+  /** Whether a chat Aidy writes to could be the owner's. */
+  mayBeOwnerChat(channelId: string, target: string): boolean {
+    if (this.deps.getOwner()?.channelId !== channelId) return false;
+    // A WhatsApp LID says nothing about whose number it is.
+    return target.endsWith('@lid') || this.isOwner(channelId, target);
+  }
+
+  /** Who is behind a message that arrives on a channel. */
+  chatDriver(message: Parameters<AssistantService['isOwnerSender']>[0]) {
+    return this.isOwnerSender(message)
+      ? ('owner_chat' as const)
+      : ('customer_chat' as const);
+  }
+
+  /**
+   * Who is behind a run nobody is watching. A reminder in a customer's chat
+   * does what the customer asked for, so it needs approval like the chat does.
+   */
+  async backgroundDriver(sessionId: string): Promise<RunDriver> {
+    const route = await this.deps.sessionChannels?.find(sessionId);
+    if (!route) return 'automation';
+    // Without the target: in a shared channel it would match anyone.
+    return this.isOwner(route.channelId, route.senderId)
+      ? 'automation'
+      : 'customer_chat';
+  }
+
   inQuietHours(date: Date = this.now()): boolean {
     const quiet = this.deps.getOwner()?.quietHours;
     if (!quiet) return false;
@@ -195,7 +247,11 @@ export class AssistantService {
   async onWorkflowEvent(
     event:
       | { type: 'run.finished'; run: { status: string; error: string | null } }
-      | { type: 'approval.waiting'; subtask: { title: string } },
+      | {
+          type: 'approval.waiting';
+          run: { taskId: string };
+          subtask: { id: string; title: string };
+        },
     workflowTitle: string,
   ): Promise<void> {
     const owner = this.deps.getOwner();
@@ -208,6 +264,15 @@ export class AssistantService {
     }
     let text: string | null = null;
     if (event.type === 'approval.waiting') {
+      if (this.deps.askAboutStep) {
+        await this.deps.askAboutStep({
+          taskId: event.run.taskId,
+          taskTitle: workflowTitle,
+          subtaskId: event.subtask.id,
+          title: event.subtask.title,
+        });
+        return;
+      }
       text = `⏳ "${workflowTitle}" needs your approval: ${event.subtask.title}. Open it in Aidy to approve or reject.`;
     } else if (event.run.status === 'failed') {
       text = `⚠️ "${workflowTitle}" failed: ${event.run.error ?? 'a step failed'}`;

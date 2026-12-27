@@ -10,6 +10,7 @@ import {
   type AgentRunBudget,
   type AgentCodeChecks,
   type AgentToolApproval,
+  type AllowRuleList,
 } from '@aidyagent/shared-types';
 import type {
   AgentIdentity,
@@ -19,6 +20,16 @@ import type {
 } from '@aidyagent/shared-types';
 import type { AgentPersonalityService } from '../agents/personality-service';
 import { PERSONALITY_FILES } from '../agents/personality-service';
+
+const isAllowRules = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.length <= AGENT_ALLOW_RULES_MAX &&
+  value.every(
+    (rule: unknown) =>
+      typeof rule === 'string' &&
+      rule.length > 0 &&
+      rule.length <= ALLOW_RULE_MAX_LENGTH,
+  );
 import {
   AGENT_PERSONALITY_PRESETS,
   MAX_FALLBACK_MODELS,
@@ -380,9 +391,10 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
   /**
    * PATCH /agents/:agentId/tool-approval
    * How the agent's risky tools (shell, deletes, sends, browser actions) are
-   * approved. Body: { attended?: 'ask' | 'allow', unattended?: 'allow' | 'deny',
-   * allow?: string[] } (attended/unattended omitted = default; allow omitted =
-   * keep the current "always allow" rules), or { toolApproval: null } to reset.
+   * approved. Body: { attended?: 'ask' | 'allow', unattended?: 'allow' | 'ask' |
+   * 'deny', allow?: string[], customerAllow?: string[] } (attended/unattended
+   * omitted = default; a rule list omitted = keep the current "always allow"
+   * rules), or { toolApproval: null } to reset.
    */
   app.patch('/agents/:agentId/tool-approval', async (request, reply) => {
     const { agentId } = request.params as { agentId: string };
@@ -390,6 +402,7 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
       attended?: unknown;
       unattended?: unknown;
       allow?: unknown;
+      customerAllow?: unknown;
       toolApproval?: unknown;
     };
 
@@ -420,31 +433,22 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
           error: `Invalid request: unattended must be one of ${AGENT_UNATTENDED_APPROVAL_VALUES.join(', ')}`,
         };
       }
-      if (
-        body.allow !== undefined &&
-        !(
-          Array.isArray(body.allow) &&
-          body.allow.length <= AGENT_ALLOW_RULES_MAX &&
-          body.allow.every(
-            (rule: unknown) =>
-              typeof rule === 'string' &&
-              rule.length > 0 &&
-              rule.length <= ALLOW_RULE_MAX_LENGTH,
-          )
-        )
-      ) {
-        reply.code(400);
-        return {
-          error: `Invalid request: allow must be at most ${AGENT_ALLOW_RULES_MAX} rules of 1-${ALLOW_RULE_MAX_LENGTH} characters`,
-        };
+      const current = agentRegistry.getAgent(agentId)?.toolApproval;
+      const rules: Pick<AgentToolApproval, AllowRuleList> = {};
+      for (const list of ['allow', 'customerAllow'] as const) {
+        const sent = body[list];
+        if (sent !== undefined && !isAllowRules(sent)) {
+          reply.code(400);
+          return {
+            error: `Invalid request: ${list} must be at most ${AGENT_ALLOW_RULES_MAX} rules of 1-${ALLOW_RULE_MAX_LENGTH} characters`,
+          };
+        }
+        // Rules are added when approving; leaving a list out must not drop them.
+        const kept = sent ? [...new Set(sent)] : current?.[list];
+        if (kept && kept.length > 0) rules[list] = kept;
       }
-      // Rules are added from approval cards; leaving `allow` out must not
-      // drop them.
-      const allow: string[] | undefined = Array.isArray(body.allow)
-        ? [...new Set(body.allow as string[])]
-        : agentRegistry.getAgent(agentId)?.toolApproval?.allow;
       setting = {
-        ...(allow && allow.length > 0 && { allow }),
+        ...rules,
         ...(attended !== undefined && {
           attended: attended as AgentToolApproval['attended'],
         }),

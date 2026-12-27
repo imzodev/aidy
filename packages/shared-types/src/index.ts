@@ -18,6 +18,7 @@ export * from './providers.js';
 export * from './choices.js';
 export * from './interactive-ui.js';
 export * from './tool-approval.js';
+export * from './approval-requests.js';
 export * from './git.js';
 export * from './code-index.js';
 export * from './checkpoints.js';

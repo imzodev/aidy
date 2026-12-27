@@ -21,6 +21,7 @@ import { createWorkflowTriggersRepository } from './repositories/workflow-trigge
 import { createSessionChannelsRepository } from './repositories/session-channels';
 import { createToolAuditRepository } from './repositories/tool-audit';
 import { createRunSpansRepository } from './repositories/run-spans';
+import { createApprovalRequestsRepository } from './repositories/approval-requests';
 import { createAddonsRepository } from './repositories/addons';
 import { createMemoriesRepository } from './repositories/memories';
 import { createMemoryLearningStateRepository } from './repositories/memory-learning-state';
@@ -54,6 +55,7 @@ export async function createDatabaseAdapter(
     sessionChannels: createSessionChannelsRepository(client),
     toolAudit: createToolAuditRepository(client),
     runSpans: createRunSpansRepository(client),
+    approvalRequests: createApprovalRequestsRepository(client),
     addons: createAddonsRepository(client),
     memories: createMemoriesRepository(client),
     memoryLearningState: createMemoryLearningStateRepository(client),

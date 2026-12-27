@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { SessionRunsStore } from '@aidyagent/db';
 import {
   planInterruptedRuns,
@@ -6,12 +5,8 @@ import {
   type RunResumeInfo,
 } from '@aidyagent/shared-types';
 import type { RunEventEmitter } from '../dispatch/events.js';
-import {
-  emitRunCompleted,
-  forwardStreamEvent,
-} from '../dispatch/forward-stream-event.js';
 import { createLogger } from '../lib/logger.js';
-import { stripThinking } from '../lib/message.js';
+import { startServerRun } from './server-run.js';
 import type { SessionMessageService } from './service.js';
 
 const log = createLogger('run-resume');
@@ -91,19 +86,8 @@ async function continueRun(
   },
   info: RunResumeInfo,
 ): Promise<void> {
-  const runId = randomUUID();
-  const ids = { runId, sessionId: run.sessionId, agentId: run.agentId };
-  const runEvents = deps.runEvents;
-  runEvents?.emitQueued({ ...ids, origin: 'resume' });
-  runEvents?.emitStarted({
-    ...ids,
-    providerId: run.providerId,
-    modelId: run.modelId,
-  });
-
-  const result = await deps.sessionService.submitMessageStreaming({
+  const result = await startServerRun(deps, {
     sessionId: run.sessionId,
-    role: 'user',
     content: RUN_RESUME_NOTE,
     origin: 'resume',
     agentId: run.agentId,
@@ -113,23 +97,11 @@ async function continueRun(
     ...(info.approvalMode !== undefined && {
       approvalMode: info.approvalMode,
     }),
-    runId,
+    ...(info.startedBy !== undefined && { startedBy: info.startedBy }),
     resumeOf: run.id,
-    onStreamEvent: (event) => {
-      if (runEvents) forwardStreamEvent(runEvents, ids, event);
-    },
   });
 
   if (!result.ok) {
-    if (result.error.code === 'cancelled') {
-      runEvents?.emitRunCancelled(ids);
-    } else {
-      runEvents?.emitFailed({
-        ...ids,
-        errorCode: result.error.code,
-        errorMessage: result.error.message,
-      });
-    }
     log.warn('Continued run failed', {
       runId: run.id,
       sessionId: run.sessionId,
@@ -137,18 +109,11 @@ async function continueRun(
     });
     return;
   }
-
-  const finished = result.run as typeof result.run & {
-    metadata?: Record<string, unknown> | null;
-  };
   // A run that stopped to ask the person something already sent its card.
-  if (finished.metadata?.['suspended'] === true) return;
+  if (result.suspended) return;
 
-  if (runEvents) emitRunCompleted(runEvents, ids, finished);
-
-  if (info.kind === 'channel' && deps.sendToConversation) {
-    const text = stripThinking(result.assistantMessage.content ?? '').trim();
-    if (text) await deps.sendToConversation(run.sessionId, text);
+  if (info.kind === 'channel' && deps.sendToConversation && result.text) {
+    await deps.sendToConversation(run.sessionId, result.text);
   }
   log.info('Continued interrupted run', {
     runId: run.id,

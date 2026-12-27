@@ -85,6 +85,7 @@ export function createAgentsParallelTool(deps: AgentToolsDeps): BuiltinTool {
             agentId: task.agentId,
             content: task.content,
             ...(ctx?.sessionId ? { parentSessionId: ctx.sessionId } : {}),
+            ...(ctx?.runId ? { parentRunId: ctx.runId } : {}),
           });
           if (!dispatched.ok) {
             return {

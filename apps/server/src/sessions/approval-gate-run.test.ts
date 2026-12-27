@@ -11,6 +11,7 @@ import { SessionMessageService } from './service';
 import { AgentRegistry } from '../agents/registry';
 import { BuiltinToolRegistry } from '../tools/registry';
 import { renderUiTool } from '../tools/render-ui';
+import type { McpClientService } from '../mcp/client';
 import type {
   ProviderRegistryService,
   ProviderSelectionService,
@@ -32,6 +33,7 @@ function setup(toolApproval?: AgentToolApproval) {
       model: 'mock/mock',
       version: 1,
       tools: ['exec_run', 'render_ui'],
+      mcpServers: [{ id: 'gmail' }],
       ...(toolApproval ? { toolApproval } : {}),
     },
     {
@@ -48,6 +50,19 @@ function setup(toolApproval?: AgentToolApproval) {
     ok: true as const,
     content: 'ran',
   }));
+  const callTool = vi.fn(async () => ({
+    content: [{ type: 'text' as const, text: 'sent' }],
+  }));
+  const gmailTools = [
+    { name: 'send_message', description: 'Send', inputSchema: {} },
+    { name: 'search_threads', description: 'Search', inputSchema: {} },
+  ];
+  const mcp = {
+    isConnected: () => true,
+    getTools: () => gmailTools,
+    getFilteredTools: () => gmailTools,
+    callTool,
+  } as unknown as McpClientService;
   /** What the model was sent, one entry per turn. */
   const requests: ModelRequest[] = [];
   const exec: BuiltinTool = {
@@ -62,6 +77,9 @@ function setup(toolApproval?: AgentToolApproval) {
 
   let command = '';
   let fakeCard: Record<string, unknown> | undefined;
+  let connectorCall:
+    | { name: string; arguments: Record<string, unknown> }
+    | undefined;
   let call = 0;
   const service = new SessionMessageService({
     providers: {
@@ -86,6 +104,7 @@ function setup(toolApproval?: AgentToolApproval) {
                 id: `tc${++call}`,
                 name: fakeCard ? 'render_ui' : 'exec_run',
                 arguments: fakeCard ?? { command },
+                ...connectorCall,
               },
             });
             yield ok({
@@ -102,6 +121,7 @@ function setup(toolApproval?: AgentToolApproval) {
     },
     agents,
     builtinTools,
+    mcp,
   });
 
   const newSession = async () =>
@@ -114,6 +134,7 @@ function setup(toolApproval?: AgentToolApproval) {
     opts: {
       run?: string;
       render?: Record<string, unknown>;
+      connector?: { name: string; arguments: Record<string, unknown> };
       mode?: ToolApprovalMode;
       attended?: boolean;
       agentId?: string;
@@ -121,6 +142,7 @@ function setup(toolApproval?: AgentToolApproval) {
   ): Promise<UiSpec | undefined> => {
     if (opts.run !== undefined) command = opts.run;
     fakeCard = opts.render;
+    connectorCall = opts.connector;
     let card: UiSpec | undefined;
     await service.submitMessageStreaming({
       sessionId,
@@ -137,7 +159,7 @@ function setup(toolApproval?: AgentToolApproval) {
     });
     return card;
   };
-  return { agents, execute, newSession, requests, send, service };
+  return { agents, callTool, execute, newSession, requests, send, service };
 }
 
 const answer = (card: UiSpec | undefined, action: 'approve' | 'reject') => {
@@ -249,6 +271,72 @@ describe('answering an approval card', () => {
     const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
     await ctx.send(id, answer(card, 'approve'), { attended: false });
     expect(ctx.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe('connector calls', () => {
+  const email = {
+    name: 'gmail::send_message',
+    arguments: {
+      body: 'Hi Ana, here is the quote.',
+      to: 'ana@example.com',
+      subject: 'Your quote',
+    },
+  };
+
+  it('asks before sending an email, then sends exactly that one', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { connector: email });
+    expect(ctx.callTool).not.toHaveBeenCalled();
+    expect(card).toMatchObject({
+      title: 'Allow: Use Gmail: send message',
+      root: { alwaysLabel: 'Always allow gmail: send message' },
+    });
+    const summary = card?.root.type === 'approval' ? card.root.summary : '';
+    expect(summary).toContain('> to: ana@example.com');
+    expect(summary).toContain('> body: Hi Ana, here is the quote.');
+
+    await ctx.send(id, answer(card, 'approve'), {
+      connector: { ...email, arguments: { to: 'ana@example.com', body: 'Yo' } },
+    });
+    expect(ctx.callTool.mock.calls).toEqual([
+      ['gmail', 'send_message', email.arguments],
+    ]);
+  });
+
+  it('does not ask to search', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', {
+      connector: { name: 'gmail::search_threads', arguments: { q: 'ana' } },
+    });
+    expect(card).toBeUndefined();
+    expect(ctx.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Always allow" covers that tool with any arguments', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { connector: email });
+    if (!card) throw new Error('expected an approval card');
+    await ctx.send(id, alwaysAllow(card));
+    const next = await ctx.send(id, 'again', {
+      connector: { ...email, arguments: { to: 'bob@example.com', body: 'x' } },
+    });
+    expect(next).toBeUndefined();
+    expect(ctx.callTool).toHaveBeenCalledTimes(2);
+  });
+
+  it('background runs send without asking, unless set to block', async () => {
+    const run = { connector: email, attended: false };
+    const ctx = setup();
+    await ctx.send(await ctx.newSession(), 'go', run);
+    expect(ctx.callTool).toHaveBeenCalledTimes(1);
+
+    const blocked = setup({ unattended: 'deny' });
+    await blocked.send(await blocked.newSession(), 'go', run);
+    expect(blocked.callTool).not.toHaveBeenCalled();
   });
 });
 

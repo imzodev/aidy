@@ -33,6 +33,11 @@ export type BuiltinToolContext = {
   /** The session in which the tool is being invoked */
   readonly sessionId?: string;
   /**
+   * The run this call belongs to. A tool that starts another run passes it on,
+   * so what needs approval doesn't change when work is handed over.
+   */
+  readonly runId?: string;
+  /**
    * Fired when the user cancels this in-flight tool call. Tools that run
    * long/interruptible work (e.g. exec_run) should honor it; tools that ignore
    * it keep working unchanged.

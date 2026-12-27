@@ -85,6 +85,7 @@ import { ChoicesCard } from './components/ChoicesCard';
 import { UiCard } from './components/ui-tree/UiCard';
 import { AppFrame } from './components/ui-tree/AppFrame';
 import { PausedRunNotice } from './components/PausedRunNotice';
+import { ChatApprovals } from './components/ChatApprovals';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
 import {
   CommandPalette,
@@ -1717,6 +1718,7 @@ function AppContent(props: AppContentProps) {
                   );
                 }}
               </Show>
+              <ChatApprovals sessionId={selectedSessionId()} />
               <Show when={isPausedMidTask()}>
                 <PausedRunNotice
                   onContinue={() => handleSubmit('continue', selectedAgentId())}

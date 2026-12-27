@@ -26,6 +26,24 @@ These ship preinstalled — reconciled into every install on startup:
 
 A server whose secret is unset sits in "Awaiting configuration" instead of trying (and failing) to connect.
 
+## When a connector asks first
+
+An agent asks before a connector call that sends, pays, publishes, changes or deletes something. The card shows the service, the action and its arguments, and approving it runs exactly that call. Looking things up doesn't ask. Neither does creating a draft.
+
+Aidy decides from the tool's name:
+
+- A name that says it changes something (`send_message`, `create_event`, `droplet-delete`) asks, even if the server marks the tool as read-only.
+- A name that says it looks something up (`list_events`, `search_threads`) runs.
+- Anything else runs only if the server marks it as read-only. Otherwise it asks.
+
+The preinstalled Sequential Thinking, Time, Context7, Brave Search and Tavily servers never ask.
+
+**Always allow** isn't offered for tools that move money or delete things, nor for tools that can do anything the service can, such as Stripe's `stripe_api_write` or a tool that runs SQL.
+
+In a customer's WhatsApp chat the question goes to you, and you can [answer from WhatsApp](./assistant.md#approving-from-whatsapp). For something routine, such as a booking agent creating calendar events, answer "always" the first time.
+
+Pulses, tasks and workflows don't ask unless you set **In background runs** to **Ask me by message** or **Block** on the agent's page. See [Approving risky actions](./agents.md#approving-risky-actions).
+
 ## Setting API keys
 
 A server that needs a secret references it as `${VAR_NAME}` in its `headers` (http transport) or `env` (stdio transport). On the MCP page, a server missing one shows an **Awaiting configuration** banner with a plain "paste your API key" field for each `${VAR_NAME}` it needs — paste the key and save. Aidy encrypts it at rest (AES-256-GCM) and resolves it into the placeholder at connection time; the server's own `env`/`headers` config is never edited, so there's nothing to break and future updates to a preinstalled server's definition still apply.

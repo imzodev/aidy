@@ -1,8 +1,13 @@
 import type { SessionMessage, SessionRun } from '@aidyagent/db';
 import type {
   AppSpec,
+  HeldToolCall,
+  HeldToolRequest,
+  HoldResult,
   MessageOrigin,
+  RunDriver,
   RunResumeKind,
+  RunStarter,
   UiSpec,
 } from '@aidyagent/shared-types';
 import type { SessionMessageRecord, SessionRunRecord } from '../types';
@@ -44,6 +49,23 @@ export type SubmitMessageInput = {
    * `attended`.
    */
   approvalMode?: import('@aidyagent/shared-types').ToolApprovalMode;
+  /**
+   * Who is behind the run, for approvals. Set by channels. Absent = the web
+   * chat if `attended`, else what the session's own chat says.
+   */
+  driver?: RunDriver;
+  /**
+   * The run whose agent is handing this work over. Its starter is kept, so a
+   * customer's request stays a customer's request.
+   */
+  parentRunId?: string;
+  /** Where the chain began, when the server continues a run itself. */
+  startedBy?: RunStarter;
+  /**
+   * A call the owner approved, run as the first step without asking again.
+   * Only the approval service sets it, after recording the answer.
+   */
+  approvedCall?: HeldToolCall;
   /** Set when the message wasn't written by the person in the chat. */
   origin?: MessageOrigin;
   /**
@@ -194,6 +216,13 @@ export type SessionMessageServiceOptions = {
   recordToolAudit?: (
     entry: import('@aidyagent/shared-types').ToolAuditInput,
   ) => void;
+  /**
+   * Holds a risky call and asks the owner outside this chat. Without it, such
+   * a call is refused.
+   */
+  holdCall?: (request: Omit<HeldToolRequest, 'askedBy'>) => Promise<HoldResult>;
+  /** Who is behind a background run in this session. Default: automation. */
+  getBackgroundDriver?: (sessionId: string) => Promise<RunDriver>;
   /** Runs an approved plan as a task ("Run as a task" on the plan card). */
   getTaskService?: () => import('../tasks/service').TaskService | undefined;
   /** Project checks: code_check approvals and the automatic check. */

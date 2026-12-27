@@ -10,6 +10,7 @@ import {
   buildApprovalSpec,
   classifyToolCall,
   imitatesApprovalCard,
+  isOwnerOnlyCall,
   matchesAllowRule,
   stableArgsKey,
   suggestAllowRule,
@@ -272,22 +273,84 @@ describe('imitatesApprovalCard', () => {
 });
 
 describe('resolveToolApproval', () => {
-  it('asks in a watched chat and allows unattended by default', () => {
-    expect(resolveToolApproval(undefined, true)).toBe('ask');
-    expect(resolveToolApproval(undefined, false)).toBe('allow');
-    expect(resolveToolApproval({}, true)).toBe('ask');
+  it('asks in every chat and allows automations by default', () => {
+    expect(resolveToolApproval(undefined, 'web')).toBe('ask');
+    expect(resolveToolApproval(undefined, 'owner_chat')).toBe('ask');
+    expect(resolveToolApproval(undefined, 'customer_chat')).toBe('ask');
+    expect(resolveToolApproval(undefined, 'automation')).toBe('allow');
+    expect(resolveToolApproval({}, 'web')).toBe('ask');
   });
   it('follows the agent setting for each kind of run', () => {
-    expect(resolveToolApproval({ attended: 'allow' }, true)).toBe('allow');
-    expect(resolveToolApproval({ unattended: 'deny' }, false)).toBe('deny');
-    expect(resolveToolApproval({ unattended: 'deny' }, true)).toBe('ask');
+    const auto = { attended: 'allow' } as const;
+    expect(resolveToolApproval(auto, 'web')).toBe('allow');
+    expect(resolveToolApproval(auto, 'owner_chat')).toBe('allow');
+    const block = { unattended: 'deny' } as const;
+    expect(resolveToolApproval(block, 'automation')).toBe('deny');
+    expect(resolveToolApproval(block, 'web')).toBe('ask');
+    expect(resolveToolApproval({ unattended: 'ask' }, 'automation')).toBe(
+      'ask',
+    );
   });
-  it("the chat's mode wins in a chat and is ignored elsewhere", () => {
-    expect(resolveToolApproval(undefined, true, 'allow')).toBe('allow');
-    expect(resolveToolApproval({ attended: 'allow' }, true, 'ask')).toBe('ask');
-    expect(resolveToolApproval({ unattended: 'deny' }, false, 'allow')).toBe(
+  it('no setting lets a customer run things without asking', () => {
+    const open = { attended: 'allow', unattended: 'allow' } as const;
+    expect(resolveToolApproval(open, 'customer_chat')).toBe('ask');
+    expect(resolveToolApproval(open, 'customer_chat', 'allow')).toBe('ask');
+    expect(resolveToolApproval({ unattended: 'deny' }, 'customer_chat')).toBe(
       'deny',
     );
+  });
+  it("the chat's mode wins in the web chat and is ignored elsewhere", () => {
+    expect(resolveToolApproval(undefined, 'web', 'allow')).toBe('allow');
+    expect(resolveToolApproval({ attended: 'allow' }, 'web', 'ask')).toBe(
+      'ask',
+    );
+    expect(
+      resolveToolApproval({ unattended: 'deny' }, 'automation', 'allow'),
+    ).toBe('deny');
+  });
+});
+
+describe('customer chats', () => {
+  const inCustomerChat = (name: string) =>
+    classifyToolCall(name, false, 'customer_chat').mode;
+
+  it('ask before starting work that runs later or changing Aidy', () => {
+    for (const name of [
+      'tasks_create',
+      'workflow_execute',
+      'workflow_trigger_create',
+      'workflow_apply_template',
+      'pulses_create',
+      'task_schedules_create',
+      'agents_create',
+      'skill_update',
+      'addon_run',
+    ]) {
+      expect(inCustomerChat(name), name).toBe('ask');
+      expect(classifyToolCall(name).mode, name).toBe('allow');
+      expect(suggestAllowRule(name, {}), name).toBe(name);
+    }
+    expect(suggestAllowRule('tasks_delete', {})).toBeUndefined();
+  });
+
+  it('do not ask to look things up, set a reminder or use a helper', () => {
+    for (const name of [
+      'tasks_list',
+      'workflow_get',
+      'reminder_create',
+      'agents_invoke_await',
+      'gmail::search_threads',
+    ]) {
+      expect(inCustomerChat(name), name).toBe('allow');
+    }
+  });
+
+  it('only the owner can decide a workflow step', () => {
+    const name = 'workflow_approval_resolve';
+    expect(isOwnerOnlyCall(name, 'customer_chat')).toBe(true);
+    expect(isOwnerOnlyCall(name, 'automation')).toBe(true);
+    expect(isOwnerOnlyCall(name, 'owner_chat')).toBe(false);
+    expect(isOwnerOnlyCall(name, 'web')).toBe(false);
   });
 });
 

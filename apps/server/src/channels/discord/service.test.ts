@@ -263,6 +263,33 @@ describe('DiscordChannel', () => {
     expect(m.reply).toHaveBeenCalledWith('reply!');
   });
 
+  it('checks what it sends, and says which chats are one-to-one', async () => {
+    const direct: boolean[] = [];
+    const sent: string[] = [];
+    deps.getApprovals = () => ({
+      handleAnswer: async (m) => {
+        direct.push(m.direct);
+        return null;
+      },
+      driverOf: () => 'customer_chat',
+    });
+    deps.beforeSend = async (_channel, _target, text) => `${text} (checked)`;
+    deps.onSent = (channel, target, text) =>
+      void sent.push(`${channel}/${target}: ${text}`);
+    const { client } = await connected(cfg({ channelAllowlist: ['c1'] }));
+    const dm = message({ guildId: null });
+    client.emitMessage(dm);
+    await tick();
+    client.emitMessage(message({ guildId: 'g1', channelId: 'c1' }));
+    await tick();
+    expect(direct).toEqual([true, false]);
+    expect(dm.reply).toHaveBeenCalledWith('reply! (checked)');
+    expect(sent).toEqual([
+      'd1/chan-1: reply! (checked)',
+      'd1/c1: reply! (checked)',
+    ]);
+  });
+
   it('strips <think> blocks from the reply by default', async () => {
     submit.mockResolvedValue({
       ok: true,

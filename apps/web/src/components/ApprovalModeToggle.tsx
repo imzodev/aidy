@@ -9,8 +9,8 @@ import type { ApprovalModeToggleProps } from '@aidyagent/shared-types';
 export function ApprovalModeToggle(props: ApprovalModeToggleProps) {
   const title = () =>
     props.on
-      ? 'Auto mode is on: shell commands, deletes, pushes and browser actions run without asking in this chat'
-      : 'Manual mode: the agent asks before running shell commands, deletes, pushes and browser actions. Click for auto mode in this chat';
+      ? 'Auto mode is on: shell commands, deletes, pushes, browser and connector actions run without asking in this chat'
+      : 'Manual mode: the agent asks before running shell commands, deletes, pushes, browser and connector actions. Click for auto mode in this chat';
   return (
     <button
       type="button"

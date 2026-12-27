@@ -120,6 +120,12 @@ The allowlist restricts which phone numbers can trigger agent responses. If a me
 
 Leave the allowlist empty (or omit it) to allow anyone to interact.
 
+You don't need to be on it yourself to [approve actions](./assistant.md#approving-from-whatsapp) from WhatsApp.
+
+## Actions in customer chats
+
+When someone other than you asks for something risky, such as sending an email or creating an event, the agent doesn't do it right away: Aidy asks you first, and the person is told that you will confirm. Set your number in **Settings → Assistant**, or these actions are refused. See [Approving from WhatsApp](./assistant.md#approving-from-whatsapp).
+
 ## Stripping reasoning/thinking from replies
 
 Some models emit extended reasoning before their final answer. It shows up in one of two shapes:

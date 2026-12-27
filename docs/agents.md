@@ -101,14 +101,25 @@ Other families (MiMo, GLM, Kimi, Qwen, older MiniMax models) are left out until 
 
 ## Approving risky actions
 
-Some tools act outside the chat, so Aidy asks before they run: shell commands (`exec_run`), deleting files (`workspace_delete`), pushing to git (`git_push`), sending through a channel (`channel_send`), code checks, and clicking or typing in the browser. The chat shows a card with what would run and the buttons **Allow**, **Always allow …** and **Deny**.
+Some tools act outside the chat, so Aidy asks before they run: shell commands (`exec_run`), deleting files (`workspace_delete`), pushing to git (`git_push`), sending through a channel (`channel_send`), code checks, clicking or typing in the browser, and [connector actions](./mcp-servers.md#when-a-connector-asks-first) such as sending an email or issuing a refund. The chat shows a card with what would run and the buttons **Allow**, **Always allow …** and **Deny**.
 
 - **Allow** runs exactly the call on the card, once. For the browser it covers clicking and typing for about 10 minutes, and for code checks the same commands for the rest of the chat.
-- **Always allow** saves a rule for that agent, and the button says exactly what it covers. A rule like `pnpm test *` covers commands that start with those words, but not ones that chain, pipe or redirect. Commands such as `rm`, `ssh` or `git push` only get a rule for the exact command. Browser tools that run code or upload files never get one.
-- **Rules apply to every run of the agent**, including background runs and chat channels, not only the chat where you added them. They are listed on the agent's page as **Always allowed**; click the × to be asked again.
+- **Always allow** saves a rule for that agent, and the button says exactly what it covers. A rule like `pnpm test *` covers commands that start with those words, but not ones that chain, pipe or redirect. Commands such as `rm`, `ssh` or `git push` only get a rule for the exact command. Connector rules cover one tool, such as Gmail's "send message", with any arguments. Browser tools that run code or upload files, and connector tools that pay, refund, transfer or delete, never get one.
+- **Rules apply to every run of the agent**, including background runs, not only the chat where you added them. The exception is chats with customers, which have rules of their own: a rule you add while working in your own chat doesn't let a customer trigger the same action. Both lists are on the agent's page (**Always allowed** and **Always allowed for customers**); click the × to be asked again.
 - **Auto** (the lightning button in the message box) runs risky tools without asking in that chat. It overrides the agent's setting until you reload the page.
 
-Two settings on the agent's page decide the rest: **Risky tools in chat** (ask first, or run without asking) and **In background runs** (run, or block). Background runs are pulses, tasks, workflows and messages from chat channels, where there is no card to answer. They run without asking unless you choose **Block**.
+What happens depends on who the agent is working for:
+
+| Where                                      | A risky action…                                                                                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web chat                                   | asks on a card, unless **Risky tools in chat** is set to run without asking or the chat is on **Auto**                                          |
+| Your own WhatsApp chat or Discord DM       | asks [in that chat](./assistant.md#approving-from-whatsapp), unless **Risky tools in chat** is set to run without asking                        |
+| A customer's chat, or any group or channel | always asks you by message; the customer is told you will confirm. Refused if Aidy can't reach you, or if **In background runs** is **Block**   |
+| Pulses, tasks and workflows                | follows **In background runs**: **Run** (the default), **Ask me by message**, or **Block**                                                      |
+
+- An agent that gets its work from another agent follows the rules of the chat where the work began. If that is a web chat, its request shows above the message box there.
+- In a customer's chat, creating or starting tasks, workflows, pulses and schedules, and changing agents, skills or addons, also asks. Otherwise a customer could have an action done by an automation that doesn't ask.
+- Everything that is waiting is under **Approvals** in the sidebar, which appears when there is something to answer. You can answer there or by message; the first answer counts.
 
 The same settings are in the agent's config as `toolApproval`, and in `PATCH /api/agents/:id/tool-approval`:
 
@@ -116,11 +127,14 @@ The same settings are in the agent's config as `toolApproval`, and in `PATCH /ap
 {
   "toolApproval": {
     "attended": "ask",
-    "unattended": "deny",
-    "allow": ["exec_run(pnpm test *)", "git_push"]
+    "unattended": "ask",
+    "allow": ["exec_run(pnpm test *)", "git_push"],
+    "customerAllow": ["google-calendar::create_event"]
   }
 }
 ```
+
+`unattended` is `allow` (the default), `ask` or `deny`. The waiting requests are at `GET /api/approvals/requests` and are answered with `POST /api/approvals/requests/:id/answer` (`{ "decision": "yes" | "no" | "always", "note"?: "…" }`). Both need an admin token.
 
 ## Changing an agent's model
 
