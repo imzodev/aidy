@@ -1,10 +1,27 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { SessionMessageService } from '../sessions/service.js';
+import type { AttachmentService } from '../attachments/service.js';
 import { stripThinking as stripThinkingBlocks } from '../lib/message.js';
-import type {
-  IncomingChannelMessage,
-  RunDriver,
+import {
+  CHANNEL_MEDIA_BYTES_PER_DAY,
+  type AudioClip,
+  type ChannelMedia,
+  type ChannelReply,
+  type IncomingChannelMessage,
+  type MessageMediaNotes,
+  type PreparedMessage,
+  type RunDriver,
+  type TranscriptionResult,
 } from '@aidyagent/shared-types';
+import { ChatInbox } from './inbox.js';
+import { prepareMessage } from './incoming-media.js';
+
+/**
+ * Photos sent together arrive one by one, and often a question follows. Wait
+ * this long after a file for the rest.
+ */
+const MEDIA_SETTLE_MS = 2_500;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Build a session key namespaced by channel type, channel id, and sender.
@@ -41,6 +58,11 @@ class SessionMap {
   }
 }
 
+/** Session keys being looked up, so messages sent together share a session. */
+const lookups = new Map<string, Promise<string>>();
+
+const inbox = new ChatInbox<PreparedMessage>();
+
 // Singleton — shared across all channels' message handling within one process.
 // Keys are namespaced by channel type (see buildChannelSessionKey), so sharing
 // is safe across channels.
@@ -55,7 +77,20 @@ export function clearSessionMapForTesting(): void {
  * Find existing session ID by session title, or create a new session.
  * Results are cached in module-level sessionMap.
  */
-async function findOrCreateSession(
+function findOrCreateSession(
+  sessionKey: string,
+  sessionService: Pick<SessionMessageService, 'listSessions' | 'createSession'>,
+): Promise<string> {
+  const running = lookups.get(sessionKey);
+  if (running) return running;
+  const lookup = lookUpSession(sessionKey, sessionService).finally(() =>
+    lookups.delete(sessionKey),
+  );
+  lookups.set(sessionKey, lookup);
+  return lookup;
+}
+
+async function lookUpSession(
   sessionKey: string,
   sessionService: Pick<SessionMessageService, 'listSessions' | 'createSession'>,
 ): Promise<string> {
@@ -107,6 +142,15 @@ export type ChannelApprovals = {
   driverOf(message: IncomingChannelMessage): RunDriver;
 };
 
+/** What it takes to receive photos, voice notes and files. */
+export type ChannelMediaServices = {
+  attachments: Pick<
+    AttachmentService,
+    'saveFile' | 'bytesReceivedSince' | 'delete'
+  >;
+  transcribe?: ((clip: AudioClip) => Promise<TranscriptionResult>) | undefined;
+};
+
 /** Where a channel conversation's replies go (see `session_channels`). */
 export type SessionRoute = {
   sessionId: string;
@@ -120,7 +164,8 @@ export type SessionRoute = {
  * Handle an inbound message from any channel.
  *
  * Single responsibility: translate an inbound message into a session
- * interaction and return the text reply (or null if rejected/errored).
+ * interaction and return the reply (or null if there is none: rejected,
+ * errored, or answered together with another message).
  * Channel-agnostic — no transport (Baileys, discord.js, …) imports — so it is
  * fully unit-testable in isolation and shared by every channel.
  */
@@ -135,6 +180,12 @@ export async function handleInboundChannelMessage(params: {
    */
   candidateIds?: string[];
   text: string;
+  /** What came with the text, or instead of it. */
+  media?: ChannelMedia[] | undefined;
+  /** Without it, files are ignored. */
+  mediaServices?: ChannelMediaServices | undefined;
+  /** For tests. */
+  mediaSettleMs?: number;
   channelId: string;
   agentId: string;
   allowlist: string[] | undefined;
@@ -159,7 +210,7 @@ export async function handleInboundChannelMessage(params: {
   approvals?: ChannelApprovals | undefined;
   /** A one-to-one chat. Only there can the owner be told from others. */
   direct?: boolean;
-}): Promise<string | null> {
+}): Promise<ChannelReply | null> {
   const {
     channelType,
     senderId,
@@ -170,7 +221,9 @@ export async function handleInboundChannelMessage(params: {
     stripThinking = true,
     sessionService,
     logger,
+    mediaServices,
   } = params;
+  const media = mediaServices ? (params.media ?? []) : [];
   const candidateIds = params.candidateIds?.length
     ? params.candidateIds
     : [senderId];
@@ -180,6 +233,7 @@ export async function handleInboundChannelMessage(params: {
       senderId,
       candidateIds,
       text,
+      media: media.map((m) => m.kind),
       channelId,
       agentId,
       allowlist,
@@ -194,11 +248,12 @@ export async function handleInboundChannelMessage(params: {
     text,
   };
   // 0. The owner's answer to an approval request never reaches an agent.
-  //    Before the allowlist, since the owner may not be on it.
-  if (params.approvals) {
+  //    Before the allowlist, since the owner may not be on it. Only what they
+  //    typed counts: a voice note can be misheard.
+  if (params.approvals && media.length === 0) {
     try {
       const reply = await params.approvals.handleAnswer(incoming);
-      if (reply !== null) return reply;
+      if (reply !== null) return { text: reply, files: [] };
     } catch (err) {
       logger.error(
         { err, channelType, channelId },
@@ -221,79 +276,166 @@ export async function handleInboundChannelMessage(params: {
     return null;
   }
 
-  // 2. A message that matches a workflow trigger starts that workflow
-  //    instead of being answered by the chat agent.
-  if (params.workflowTriggers && params.replyTarget) {
-    try {
-      const reply = await params.workflowTriggers.handleChannelMessage({
-        channelId,
-        senderIds: candidateIds,
-        text,
-        replyTarget: params.replyTarget,
-      });
-      if (reply !== null) return reply;
-    } catch (err) {
-      // A broken trigger must not stop the channel from answering.
-      logger.error(
-        { err, channelType, channelId },
-        `${channelType}: workflow trigger check failed; answering as chat`,
-      );
-    }
-  }
+  if (!text && media.length === 0) return null;
 
-  // 3. Build session key and find or create session
   const sessionKey = buildChannelSessionKey(channelType, channelId, senderId);
-  const sessionId = await findOrCreateSession(sessionKey, sessionService);
-  if (params.recordRoute && params.replyTarget) {
-    // Best-effort: a reminder later in this conversation needs it, but a
-    // failure here must not stop the reply.
-    await params
-      .recordRoute({
-        sessionId,
-        channelId,
-        channelType,
-        target: params.replyTarget,
-        senderId,
-      })
-      .catch((err: unknown) =>
-        logger.warn(
-          { err, channelId },
-          `${channelType}: couldn't record chat route`,
-        ),
-      );
-  }
 
-  // 4. Submit message (non-streaming — channel needs full reply text)
-  const result = await sessionService.submitMessageNonStreaming({
-    sessionId,
-    role: 'user',
-    content: text,
-    agentId,
-    resumable: 'channel',
-    ...(params.approvals && { driver: params.approvals.driverOf(incoming) }),
+  // 2. Fetch what came with it and hear voice notes. A message that then
+  //    matches a workflow trigger starts that workflow instead of being
+  //    answered by the chat agent.
+  let triggered: string | null = null;
+  const read = async (): Promise<PreparedMessage | null> => {
+    const message =
+      mediaServices && media.length > 0
+        ? await receiveMedia({
+            text,
+            media,
+            sessionId: await findOrCreateSession(sessionKey, sessionService),
+            services: mediaServices,
+            logger,
+          })
+        : { text, attachmentIds: [], notes: [], covered: [] };
+    if (params.workflowTriggers && params.replyTarget && message.text) {
+      try {
+        triggered = await params.workflowTriggers.handleChannelMessage({
+          channelId,
+          senderIds: candidateIds,
+          text: message.text,
+          replyTarget: params.replyTarget,
+        });
+      } catch (err) {
+        // A broken trigger must not stop the channel from answering.
+        logger.error(
+          { err, channelType, channelId },
+          `${channelType}: workflow trigger check failed; answering as chat`,
+        );
+      }
+      if (triggered !== null) {
+        // The workflow gets only the text, so nothing uses the files.
+        for (const id of message.attachmentIds) {
+          await mediaServices?.attachments.delete(id).catch(() => false);
+        }
+        return null;
+      }
+    }
+    if (media.length > 0) await settled;
+    return message;
+  };
+  const settled =
+    media.length > 0
+      ? new Promise<void>((resolve) =>
+          setTimeout(resolve, params.mediaSettleMs ?? MEDIA_SETTLE_MS),
+        )
+      : undefined;
+  const ready = read().catch((err: unknown) => {
+    logger.error(
+      { err, channelType, channelId },
+      `${channelType}: could not read what came with a message`,
+    );
+    return text ? { text, attachmentIds: [], notes: [], covered: [] } : null;
   });
 
-  if (!result.ok) {
-    logger.error(
-      { error: result.error, sessionId, channelId, channelType },
-      `${channelType}: agent invocation failed`,
-    );
-    return null;
-  }
+  // 3. One turn at a time per chat, with everything that is waiting. Keyed by
+  //    the reply's chat too: the same person may write in a DM and a server.
+  const reply = await inbox.turn(
+    `${sessionKey}|${params.replyTarget ?? ''}`,
+    ready,
+    (messages) => answer(messages),
+  );
+  return triggered !== null ? { text: triggered, files: [] } : reply;
 
-  const reply = result.assistantMessage?.content ?? null;
-  if (reply === null) return null;
-  if (!stripThinking) return reply;
+  async function answer(
+    messages: PreparedMessage[],
+  ): Promise<ChannelReply | null> {
+    const sessionId = await findOrCreateSession(sessionKey, sessionService);
+    if (params.recordRoute && params.replyTarget) {
+      // Best-effort: a reminder later in this conversation needs it, but a
+      // failure here must not stop the reply.
+      await params
+        .recordRoute({
+          sessionId,
+          channelId,
+          channelType,
+          target: params.replyTarget,
+          senderId,
+        })
+        .catch((err: unknown) =>
+          logger.warn(
+            { err, channelId },
+            `${channelType}: couldn't record chat route`,
+          ),
+        );
+    }
 
-  const stripped = stripThinkingBlocks(reply);
-  if (!stripped && reply.trim()) {
-    // The entire reply was a <think> block with no visible answer left after
-    // stripping. Callers treat an empty string as "nothing to send" and drop
-    // it, so log here — otherwise the dropped reply leaves no trace at all.
-    logger.warn(
-      { channelType, senderId, channelId },
-      `${channelType}: reply was entirely a <think> block; nothing to send`,
-    );
+    // 4. Submit message (non-streaming — channel needs full reply text)
+    const attachmentIds = messages.flatMap((m) => m.attachmentIds);
+    const mediaNotes: MessageMediaNotes = {
+      notes: messages.flatMap((m) => m.notes),
+      covered: messages.flatMap((m) => m.covered),
+    };
+    const result = await sessionService.submitMessageNonStreaming({
+      sessionId,
+      role: 'user',
+      content: messages
+        .map((m) => m.text)
+        .filter(Boolean)
+        .join('\n'),
+      agentId,
+      resumable: 'channel',
+      ...(attachmentIds.length > 0 && { attachmentIds }),
+      ...(mediaNotes.notes.length > 0 && { mediaNotes }),
+      ...(params.approvals && { driver: params.approvals.driverOf(incoming) }),
+    });
+
+    if (!result.ok) {
+      logger.error(
+        { error: result.error, sessionId, channelId, channelType },
+        `${channelType}: agent invocation failed`,
+      );
+      return null;
+    }
+
+    const content = result.assistantMessage?.content ?? null;
+    if (content === null) return null;
+    const files = result.files;
+    if (!stripThinking) return { text: content, files };
+
+    const stripped = stripThinkingBlocks(content);
+    if (!stripped && content.trim()) {
+      // The entire reply was a <think> block with no visible answer left after
+      // stripping. Callers treat an empty string as "nothing to send" and drop
+      // it, so log here — otherwise the dropped reply leaves no trace at all.
+      logger.warn(
+        { channelType, senderId, channelId },
+        `${channelType}: reply was entirely a <think> block; nothing to send`,
+      );
+    }
+    return { text: stripped, files };
   }
-  return stripped;
+}
+
+/** Stores the files of a message under its session. */
+function receiveMedia(input: {
+  text: string;
+  media: ChannelMedia[];
+  sessionId: string;
+  services: ChannelMediaServices;
+  logger: FastifyBaseLogger;
+}): Promise<PreparedMessage> {
+  const { text, media, sessionId, services, logger } = input;
+  return prepareMessage(
+    { text, media },
+    {
+      transcribe: services.transcribe,
+      roomLeft: async () =>
+        CHANNEL_MEDIA_BYTES_PER_DAY -
+        (await services.attachments.bytesReceivedSince(
+          sessionId,
+          new Date(Date.now() - DAY_MS),
+        )),
+      save: async (file) =>
+        (await services.attachments.saveFile({ sessionId, ...file })).id,
+      logger,
+    },
+  );
 }

@@ -11,7 +11,7 @@ title: 'Channels'
 
 Channels let Aidy agents receive and reply to real conversations on messaging platforms. Instead of only using the web UI, you can connect a channel so messages from WhatsApp, Discord, or other platforms create or resume sessions and trigger agent responses.
 
-Channels are purely reactive today: they listen for inbound messages and reply with whatever the configured agent produces. There's currently no way to have an addon or tool push an outbound message on demand outside of that inbound-reply cycle.
+People can write, send a voice note, a photo or a file, and get files back. Agents can also write first, for a reminder or a daily summary.
 
 ## How channels work in Aidy
 
@@ -23,6 +23,8 @@ When a channel receives a message:
 2. Aidy finds or creates the session associated with that sender
 3. The message is submitted to the agent
 4. The agent's response is sent back through the same channel
+
+Each chat is answered one turn at a time. Messages that arrive while the agent is working are answered together in the next turn.
 
 ## Supported channels
 
@@ -126,6 +128,45 @@ You don't need to be on it yourself to [approve actions](./assistant.md#approvin
 
 When someone other than you asks for something risky, such as sending an email or creating an event, the agent doesn't do it right away: Aidy asks you first, and the person is told that you will confirm. Set your number in **Settings → Assistant**, or these actions are refused. See [Approving from WhatsApp](./assistant.md#approving-from-whatsapp).
 
+## Photos, voice notes and files
+
+This works on WhatsApp and Discord.
+
+| What they send                                        | What the agent gets                                                                                    |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Photo**, with or without a caption                  | The photo, if its model can see images (up to 5 MB)                                                    |
+| **Voice note** or other recording                     | What was said, as text (up to 10 minutes)                                                              |
+| **PDF** or text file (CSV, XML, JSON, Markdown)       | Its text, up to about 30,000 characters. A scan has no text, so the agent asks for a photo of the page |
+| **Location** or contact card                          | The address or number as text                                                                          |
+| **Video**, Word, Excel or other file, view-once photo | A note of what was sent, so the agent can ask for a photo, a PDF or a description instead              |
+
+Stickers, reactions, status updates and posts of WhatsApp Channels you follow are ignored. Everything that was received shows in the web chat too, and agents can pass it on, for example to send you a customer's payment receipt.
+
+Photos sent together, and a question that follows right after, get one reply. For that the agent waits a few seconds after a photo or file.
+
+Files can be up to 25 MB, and one chat can send up to 200 MB a day. Nothing is downloaded from people who aren't on the allowlist. A message that starts a workflow passes on only its text; the files are not kept.
+
+### Voice notes
+
+A provider you already connected turns voice notes into text. Aidy picks the first of OpenAI, Groq, OpenRouter and Gemini that is connected, and tries the next one if it fails. The recording is sent to that provider and billed by it. Choose another one, or turn it off, in **Settings → Assistant → Voice notes**. If there is none, the agent asks the person to write instead.
+
+Any other server with OpenAI's `/audio/transcriptions` endpoint works too, if you add it as a [custom provider](./providers.md#custom-providers) and name it with its model in `aidy.json`:
+
+```json
+{
+  "transcription": {
+    "provider": "my-whisper-server",
+    "model": "whisper-large-v3"
+  }
+}
+```
+
+A "yes" to an [approval question](./assistant.md#approving-from-whatsapp) only counts when it is written, since a voice note can be misheard.
+
+### Sending files back
+
+Agents with the `media_share` tool can send images, audio, video and PDFs from their workspace along with a reply. In a customer's chat, Aidy [asks you first](./assistant.md#approving-from-whatsapp) and shows you the file.
+
 ## Stripping reasoning/thinking from replies
 
 Some models emit extended reasoning before their final answer. It shows up in one of two shapes:
@@ -149,7 +190,7 @@ A message can also start a [workflow](./tasks.md#triggers-starting-a-workflow-by
 
 ## Sending messages from agents and workflows
 
-The built-in `channel_send` tool lets an agent message someone outside the current conversation — for example a workflow sending you a daily summary, or reminding a customer of an appointment. It takes a channel id, who to send to (a WhatsApp phone number with country code, or a Discord channel id) and the text. Enable it on the agents that should be allowed to send.
+The built-in `channel_send` tool lets an agent message someone outside the current conversation — for example a workflow sending you a daily summary, or reminding a customer of an appointment. It takes a channel id, who to send to (a WhatsApp phone number with country code, or a Discord channel id), the text and optionally a file. Enable it on the agents that should be allowed to send.
 
 ## Follow-ups and messages to you
 

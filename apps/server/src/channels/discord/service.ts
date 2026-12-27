@@ -3,14 +3,22 @@ import {
   Events,
   GatewayIntentBits,
   Partials,
+  type Attachment,
   type Message,
 } from 'discord.js';
 import { EventEmitter } from 'node:events';
 import type { IChannel } from '../interface.js';
-import type { ChannelStatus } from '@aidyagent/shared-types';
+import type {
+  ChannelMedia,
+  ChannelStatus,
+  OutgoingChannelFile,
+} from '@aidyagent/shared-types';
 import type { DiscordChannelConfig } from '@aidyagent/config';
 import type { DiscordChannelDeps } from './types.js';
+import { kindForMimeType } from '../../attachments/service.js';
+import { readLimited } from '../incoming-media.js';
 import { handleInboundChannelMessage } from '../message-handler.js';
+import { sendFiles } from '../send-files.js';
 import { resolveBotToken } from './secret.js';
 
 /** Discord hard limit on a single message's content length. */
@@ -218,12 +226,15 @@ export class DiscordChannel extends EventEmitter implements IChannel {
           .replace(new RegExp(`^<@!?${this.client.user.id}>\\s*`), '')
           .trim();
       }
-      if (!text) return;
+      const media = [...message.attachments.values()].map(toMedia);
+      if (!text && media.length === 0) return;
 
       const reply = await handleInboundChannelMessage({
         channelType: 'discord',
         senderId: message.author.id,
         text,
+        media,
+        mediaServices: this.deps.mediaServices,
         channelId: this.id,
         agentId: this.config.agentId,
         // Gating (DM/mention/channel) is applied above; the handler's own
@@ -239,13 +250,18 @@ export class DiscordChannel extends EventEmitter implements IChannel {
         direct: isDm,
       });
 
-      if (reply) {
-        const checked = await this.checkOutgoing(message.channelId, reply);
+      if (!reply) return;
+      if (reply.text) {
+        const checked = await this.checkOutgoing(message.channelId, reply.text);
         for (const part of splitForDiscord(checked)) {
           await message.reply(part);
         }
         this.deps.onSent?.(this.id, message.channelId, checked);
       }
+      await sendFiles(reply.files, {
+        sendFile: (file) => this.sendFile(message.channelId, file),
+        sendText: (text) => this.send(message.channelId, text),
+      });
     } catch (err) {
       this.deps.logger.error(
         { err, channelId: this.id },
@@ -259,12 +275,9 @@ export class DiscordChannel extends EventEmitter implements IChannel {
   }
 
   async send(target: string, message: string): Promise<boolean> {
-    if (!this.client || this.status !== 'connected') return false;
     try {
-      const channel = await this.client.channels.fetch(target);
-      if (!channel || !('send' in channel) || !channel.isTextBased()) {
-        return false;
-      }
+      const channel = await this.chat(target);
+      if (!channel) return false;
       const text = await this.checkOutgoing(target, message);
       for (const part of splitForDiscord(text)) await channel.send(part);
       this.deps.onSent?.(this.id, target, text);
@@ -278,10 +291,59 @@ export class DiscordChannel extends EventEmitter implements IChannel {
     }
   }
 
+  async sendFile(target: string, file: OutgoingChannelFile): Promise<boolean> {
+    try {
+      const channel = await this.chat(target);
+      if (!channel) return false;
+      const name = await this.checkOutgoing(target, file.name);
+      await channel.send({ files: [{ attachment: file.path, name }] });
+      this.deps.onSent?.(this.id, target, '');
+      return true;
+    } catch (err) {
+      this.deps.logger.error(
+        { err, channelId: this.id, mimeType: file.mimeType },
+        'discord: failed to send file',
+      );
+      return false;
+    }
+  }
+
+  /** The chat to write to, or null if it can't be reached now. */
+  private async chat(target: string) {
+    if (!this.client || this.status !== 'connected') return null;
+    const channel = await this.client.channels.fetch(target);
+    return channel && 'send' in channel && channel.isTextBased()
+      ? channel
+      : null;
+  }
+
   private setStatus(s: ChannelStatus): void {
     this.status = s;
     this.emit('status', s);
   }
+}
+
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+/** A file of a Discord message; fetched only when it is needed. */
+function toMedia(attachment: Attachment): ChannelMedia {
+  const mimeType = attachment.contentType ?? '';
+  return {
+    kind: kindForMimeType(mimeType.split(';')[0]?.trim() ?? '') ?? 'document',
+    mimeType,
+    name: attachment.name,
+    sizeBytes: attachment.size,
+    ...(attachment.duration != null && { seconds: attachment.duration }),
+    download: async (maxBytes) => {
+      const response = await fetch(attachment.url, {
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`Discord answered HTTP ${response.status}`);
+      }
+      return readLimited(response.body, maxBytes);
+    },
+  };
 }
 
 /** Split a reply into Discord-sized (<=2000 char) chunks. */

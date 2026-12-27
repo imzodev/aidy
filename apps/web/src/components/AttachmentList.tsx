@@ -136,6 +136,26 @@ function VideoAttachment(props: {
   );
 }
 
+/** A text file (CSV, XML…) as a row that opens it. */
+function TextAttachment(props: {
+  attachment: SessionMessageAttachment;
+  url?: string;
+}) {
+  const label = () => attachmentLabel(props.attachment);
+  return (
+    <a
+      href={props.url}
+      target="_blank"
+      rel="noopener"
+      title={`Open ${label()}`}
+      class="flex items-center gap-1.5 max-w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-gray-400 dark:hover:border-gray-500 px-2 py-1.5 text-xs font-medium text-text-primary transition-colors"
+    >
+      <FileText class="w-4 h-4 text-text-tertiary flex-shrink-0" />
+      <span class="truncate">{label()}</span>
+    </a>
+  );
+}
+
 /**
  * A PDF as a card: its first page, name and page count. Clicking opens it
  * in the browser's own PDF viewer. If the page can't be drawn (damaged or
@@ -234,6 +254,9 @@ function AttachmentItem(props: { attachment: SessionMessageAttachment }) {
         </Match>
         <Match when={props.attachment.kind === 'video'}>
           <VideoAttachment attachment={props.attachment} url={url()} />
+        </Match>
+        <Match when={props.attachment.mimeType === 'text/plain'}>
+          <TextAttachment attachment={props.attachment} url={url()} />
         </Match>
         <Match when={props.attachment.kind === 'document'}>
           <DocumentAttachment attachment={props.attachment} url={url()} />

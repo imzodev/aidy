@@ -6,6 +6,8 @@
  * replies) lives in service.ts.
  */
 
+import type { ChannelMedia, ChannelMediaKind } from '@aidyagent/shared-types';
+
 /** A subset of a Baileys message key, covering both PN and LID addressing. */
 export interface InboundMessageKey {
   remoteJid?: string | null;
@@ -14,13 +16,52 @@ export interface InboundMessageKey {
   participantAlt?: string | null;
 }
 
-/** The message content shapes we can extract text from. */
+type Envelope = { message?: InboundMessageContent | null } | null;
+
+/** A photo, recording, video or file. Sizes come as a number or a Long. */
+export interface InboundMedia {
+  mimetype?: string | null;
+  fileLength?: number | { toNumber(): number } | null;
+  seconds?: number | null;
+  fileName?: string | null;
+  title?: string | null;
+  caption?: string | null;
+  viewOnce?: boolean | null;
+}
+
+interface InboundLocation {
+  degreesLatitude?: number | null;
+  degreesLongitude?: number | null;
+  name?: string | null;
+  address?: string | null;
+}
+
+interface InboundContact {
+  displayName?: string | null;
+  vcard?: string | null;
+}
+
+/** The message content shapes that are read. */
 export interface InboundMessageContent {
   conversation?: string | null;
   extendedTextMessage?: { text?: string | null } | null;
-  ephemeralMessage?: { message?: InboundMessageContent | null } | null;
-  viewOnceMessage?: { message?: InboundMessageContent | null } | null;
-  viewOnceMessageV2?: { message?: InboundMessageContent | null } | null;
+  imageMessage?: InboundMedia | null;
+  audioMessage?: InboundMedia | null;
+  videoMessage?: InboundMedia | null;
+  /** A round video note. */
+  ptvMessage?: InboundMedia | null;
+  documentMessage?: InboundMedia | null;
+  locationMessage?: InboundLocation | null;
+  liveLocationMessage?: InboundLocation | null;
+  contactMessage?: InboundContact | null;
+  contactsArrayMessage?: { contacts?: InboundContact[] | null } | null;
+  ephemeralMessage?: Envelope;
+  viewOnceMessage?: Envelope;
+  viewOnceMessageV2?: Envelope;
+  viewOnceMessageV2Extension?: Envelope;
+  documentWithCaptionMessage?: Envelope;
+  /** One photo of an album. */
+  associatedChildMessage?: Envelope;
 }
 
 /**
@@ -33,21 +74,106 @@ export function bareId(jid: string | null | undefined): string {
 }
 
 /**
- * Extract the plain-text body of an inbound message, unwrapping the common
- * ephemeral / view-once envelopes WhatsApp uses for disappearing messages.
- * Returns an empty string when the message carries no text (media, reactions,
- * protocol messages, …).
+ * Status updates (stories) and WhatsApp Channels arrive like messages, but
+ * nobody wrote them to Aidy, and answering a status would post one.
+ */
+export function isFeed(jid: string | null | undefined): boolean {
+  return jid === 'status@broadcast' || jid?.endsWith('@newsletter') === true;
+}
+
+/** Takes a message out of the envelopes WhatsApp puts around it. */
+function unwrap(message: InboundMessageContent | null | undefined): {
+  content: InboundMessageContent;
+  viewOnce: boolean;
+} {
+  let content = message ?? {};
+  let viewOnce = false;
+  for (;;) {
+    const once =
+      content.viewOnceMessage?.message ??
+      content.viewOnceMessageV2?.message ??
+      content.viewOnceMessageV2Extension?.message;
+    const inner =
+      once ??
+      content.ephemeralMessage?.message ??
+      content.documentWithCaptionMessage?.message ??
+      content.associatedChildMessage?.message;
+    if (!inner) return { content, viewOnce };
+    viewOnce ||= Boolean(once);
+    content = inner;
+  }
+}
+
+function describeLocation(location: InboundLocation): string {
+  const { degreesLatitude: lat, degreesLongitude: long } = location;
+  const place = [location.name, location.address].filter(Boolean).join(', ');
+  const map =
+    typeof lat === 'number' && typeof long === 'number'
+      ? `https://maps.google.com/?q=${lat},${long}`
+      : '';
+  return `📍 ${[place, map].filter(Boolean).join(' ') || 'Location'}`;
+}
+
+function describeContact(contact: InboundContact): string {
+  const numbers = [
+    ...(contact.vcard ?? '').matchAll(/^[\w.]*TEL[^:\n]*:(.+)$/gim),
+  ]
+    .map((match) => match[1]?.trim())
+    .filter(Boolean);
+  return `👤 ${[contact.displayName, ...numbers].filter(Boolean).join(' ') || 'Contact'}`;
+}
+
+/**
+ * The text of an inbound message: what was written, a caption, or a location
+ * or contact card in words. Empty when there is none (a photo, a sticker, a
+ * reaction, protocol messages, …).
  */
 export function extractText(
   message: InboundMessageContent | null | undefined,
 ): string {
-  if (!message) return '';
-  const inner =
-    message.ephemeralMessage?.message ??
-    message.viewOnceMessage?.message ??
-    message.viewOnceMessageV2?.message;
-  if (inner) return extractText(inner);
-  return message.conversation ?? message.extendedTextMessage?.text ?? '';
+  const { content } = unwrap(message);
+  const media =
+    content.imageMessage ?? content.videoMessage ?? content.documentMessage;
+  const location = content.locationMessage ?? content.liveLocationMessage;
+  const contacts =
+    content.contactsArrayMessage?.contacts ??
+    (content.contactMessage ? [content.contactMessage] : []);
+  return (
+    content.conversation ??
+    content.extendedTextMessage?.text ??
+    media?.caption ??
+    (location
+      ? describeLocation(location)
+      : contacts.map(describeContact).join('\n'))
+  );
+}
+
+/** The photo, recording, video or file in a message, without its content. */
+export function extractMedia(
+  message: InboundMessageContent | null | undefined,
+): Omit<ChannelMedia, 'download'> | null {
+  const { content, viewOnce } = unwrap(message);
+  const found: Array<[ChannelMediaKind, InboundMedia | null | undefined]> = [
+    ['image', content.imageMessage],
+    ['audio', content.audioMessage],
+    ['video', content.videoMessage ?? content.ptvMessage],
+    ['document', content.documentMessage],
+  ];
+  for (const [kind, media] of found) {
+    if (!media) continue;
+    const size = media.fileLength;
+    const sizeBytes = typeof size === 'object' ? size?.toNumber() : size;
+    const name = media.fileName ?? media.title;
+    return {
+      kind,
+      mimeType: media.mimetype ?? '',
+      ...(name && { name }),
+      ...(sizeBytes != null && { sizeBytes }),
+      ...(media.seconds != null && { seconds: media.seconds }),
+      ...((viewOnce || media.viewOnce) && { viewOnce: true }),
+    };
+  }
+  return null;
 }
 
 /**

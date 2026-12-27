@@ -23,6 +23,7 @@ vi.mock('@whiskeysockets/baileys', () => {
   return {
     default: vi.fn(() => mockSocket),
     DisconnectReason: {},
+    downloadMediaMessage: vi.fn(async function* () {}),
     fetchLatestWaWebVersion: vi
       .fn()
       .mockResolvedValue({ version: [2, 3000, 1056616254], isLatest: true }),
@@ -148,6 +149,119 @@ describe('WhatsAppChannel', () => {
         text: 'Hi (checked)',
       });
       expect(onSent).toHaveBeenCalledWith('test-channel', jid, 'Hi (checked)');
+    });
+  });
+
+  describe('photos and files', () => {
+    const jid = '5215550002222@s.whatsapp.net';
+
+    async function connected(deps: Partial<WhatsAppChannelDeps>) {
+      const { WhatsAppChannel } = await import('./service.js');
+      const { default: makeSocket } = await import('@whiskeysockets/baileys');
+      const channel = new WhatsAppChannel(mockConfig, { ...mockDeps, ...deps });
+      await channel.connect();
+      const socket = vi.mocked(makeSocket).mock.results[0]?.value as {
+        ev: { on: ReturnType<typeof vi.fn> };
+        sendMessage: ReturnType<typeof vi.fn>;
+      };
+      const emit = async (event: string, payload: unknown) => {
+        for (const [name, handle] of socket.ev.on.mock.calls) {
+          if (name === event) await handle(payload);
+        }
+      };
+      await emit('connection.update', { connection: 'open' });
+      return { channel, socket, emit };
+    }
+
+    it('reads a photo, and sends the reply and then its files', async () => {
+      const { downloadMediaMessage } = await import('@whiskeysockets/baileys');
+      vi.mocked(downloadMediaMessage).mockImplementation((async () =>
+        (async function* () {
+          yield new Uint8Array([1, 2]);
+          yield new Uint8Array([3]);
+        })()) as never);
+      const saveFile = vi.fn(async (_file: { bytes: Uint8Array }) => ({
+        id: 'f1',
+      }));
+      const submit = vi.fn(async (_input: Record<string, unknown>) => ({
+        ok: true as const,
+        assistantMessage: { content: 'Here is the price list.' },
+        files: [
+          { path: '/w/prices.pdf', mimeType: 'application/pdf', name: 'p.pdf' },
+        ],
+      }));
+      const onSent = vi.fn();
+      const { socket, emit } = await connected({
+        onSent,
+        sessionService: {
+          listSessions: async () => [],
+          createSession: async () => ({ id: 's1' }),
+          submitMessageNonStreaming: submit,
+        } as unknown as WhatsAppChannelDeps['sessionService'],
+        mediaServices: {
+          attachments: {
+            saveFile,
+            bytesReceivedSince: async () => 0,
+            delete: async () => true,
+          } as unknown as NonNullable<
+            WhatsAppChannelDeps['mediaServices']
+          >['attachments'],
+        },
+      });
+      await emit('messages.upsert', {
+        type: 'notify',
+        messages: [
+          {
+            key: { id: 'in1', remoteJid: jid, fromMe: false },
+            message: {
+              imageMessage: { mimetype: 'image/jpeg', caption: 'How much?' },
+            },
+          },
+          // A sticker: nothing to answer.
+          {
+            key: { id: 'in2', remoteJid: jid, fromMe: false },
+            message: { stickerMessage: {} },
+          },
+          // A contact's story and a followed channel: not written to Aidy.
+          ...['status@broadcast', '1203@newsletter'].map((remoteJid) => ({
+            key: { id: remoteJid, remoteJid, participant: jid, fromMe: false },
+            message: { imageMessage: { mimetype: 'image/jpeg' } },
+          })),
+        ],
+      });
+      expect(saveFile.mock.calls[0]?.[0].bytes).toEqual(Buffer.from([1, 2, 3]));
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit.mock.calls[0]?.[0]).toMatchObject({
+        content: 'How much?',
+        attachmentIds: ['f1'],
+      });
+      expect(socket.sendMessage.mock.calls).toEqual([
+        [jid, { text: 'Here is the price list.' }],
+        [
+          jid,
+          {
+            document: { url: '/w/prices.pdf' },
+            mimetype: 'application/pdf',
+            fileName: 'p.pdf',
+          },
+        ],
+      ]);
+      expect(onSent.mock.calls.map((call) => call[2])).toEqual([
+        'Here is the price list.',
+        '',
+      ]);
+    });
+
+    it('says when a file could not be sent', async () => {
+      const { channel, socket } = await connected({});
+      const file = { path: '/w/a.png', mimeType: 'image/png', name: 'a.png' };
+      expect(await channel.sendFile('+52 1 555 000 2222', file)).toBe(true);
+      expect(socket.sendMessage).toHaveBeenLastCalledWith(jid, {
+        image: { url: '/w/a.png' },
+        mimetype: 'image/png',
+      });
+      socket.sendMessage.mockRejectedValueOnce(new Error('no such file'));
+      expect(await channel.sendFile(jid, file)).toBe(false);
     });
   });
 

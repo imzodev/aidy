@@ -4,7 +4,9 @@ import type {
   HeldToolCall,
   HeldToolRequest,
   HoldResult,
+  MessageMediaNotes,
   MessageOrigin,
+  OutgoingChannelFile,
   RunDriver,
   RunResumeKind,
   RunStarter,
@@ -27,6 +29,8 @@ export type SubmitMessageInput = {
    * message. The bytes were stored via POST /sessions/:id/attachments.
    */
   attachmentIds?: string[];
+  /** What a chat channel tells the model about the files it received. */
+  mediaNotes?: MessageMediaNotes;
   /**
    * Thinking effort for this run; absent = the agent's default. Clamped to
    * what the model supports, and dropped for models with no known control.
@@ -135,6 +139,8 @@ export type SubmitMessageResult =
       userMessage: SessionMessageRecord | SessionMessage;
       assistantMessage: SessionMessageRecord | SessionMessage;
       run: SessionRunRecord | SessionRun;
+      /** Files the agent shared; a chat channel sends them with the reply. */
+      sharedFiles?: OutgoingChannelFile[];
     }
   | {
       ok: false;

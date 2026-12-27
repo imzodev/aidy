@@ -14,11 +14,13 @@ import {
   reminderCreateMeta,
   reminderListMeta,
 } from '../catalog.js';
+import { resolveChatFile, type ChatFileDeps } from '../media/chat-file.js';
 
 export type AssistantToolDeps = {
   getAssistant: () => AssistantService | undefined;
   getPulseService: () => PulseService | undefined;
   getTimezone: () => string;
+  files: ChatFileDeps;
 };
 
 /** notify_owner — message the owner on their channel (WhatsApp etc.). */
@@ -35,19 +37,44 @@ export function createNotifyOwnerTool(deps: AssistantToolDeps): BuiltinTool {
           description:
             'Send even during their quiet hours. Only for things that really can’t wait.',
         },
+        file: {
+          type: 'string',
+          description:
+            'Optional file to send along: a path in the workspace, or "attachment:<id>" for one received in this chat (e.g. a payment receipt). Images, audio, video and PDF.',
+        },
       },
       required: ['text'],
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const assistant = requireService(deps.getAssistant, 'Assistant');
       if (!assistant.ok) return assistant;
       const textError = requireString(args['text'], 'text');
       if (textError) return { ok: false, error: textError };
+      const fileError =
+        args['file'] === undefined
+          ? undefined
+          : requireString(args['file'], 'file');
+      if (fileError) return { ok: false, error: fileError };
+      const found =
+        args['file'] === undefined
+          ? undefined
+          : await resolveChatFile(deps.files, ctx, args['file'] as string);
+      if (found && !found.ok) return found;
       const result = await assistant.service.notifyOwner(
         args['text'] as string,
-        { urgent: args['urgent'] === true },
+        {
+          urgent: args['urgent'] === true,
+          ...(found && { file: found.file }),
+        },
       );
       if (!result.ok) return { ok: false, error: result.error };
+      if (result.fileFailed) {
+        return {
+          ok: false,
+          error:
+            "The owner got the message, but the file couldn't be sent. Don't send the message again.",
+        };
+      }
       return {
         ok: true,
         content: result.queued

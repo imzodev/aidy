@@ -41,6 +41,7 @@
  *   need `FOR UPDATE SKIP LOCKED` added to `claimNextDueJob`.
  */
 
+import type { OutgoingChannelFile } from '@aidyagent/shared-types';
 import type {
   ScheduledRunnable,
   ClaimedItem,
@@ -106,7 +107,11 @@ export type PulseRunnableDeps = {
   /** Called with the answer after a successful run (send it on). */
   deliver?: (
     job: ScheduledJob,
-    result: { sessionId: string; reply: string },
+    result: {
+      sessionId: string;
+      reply: string;
+      files?: OutgoingChannelFile[] | undefined;
+    },
   ) => Promise<Record<string, unknown>>;
 };
 
@@ -210,7 +215,11 @@ async function executePulseJob(
   sessionsStore: SessionsStore,
   sessionMessageService: PulseSessionService,
   preparedContent?: string,
-): Promise<{ sessionId: string; reply: string }> {
+): Promise<{
+  sessionId: string;
+  reply: string;
+  files?: OutgoingChannelFile[] | undefined;
+}> {
   const content =
     preparedContent ||
     (job.payload.message as string) ||
@@ -253,6 +262,7 @@ async function executePulseJob(
     return {
       sessionId: job.targetSessionId,
       reply: result.assistantMessage?.content ?? '',
+      files: result.sharedFiles,
     };
   }
 

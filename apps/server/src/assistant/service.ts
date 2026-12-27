@@ -5,10 +5,13 @@ import type {
 } from '@aidyagent/db';
 import type { OwnerConfig } from '@aidyagent/config';
 import type {
+  ChannelReply,
   HeldWorkflowStep,
+  OutgoingChannelFile,
   PulseDelivery,
   RunDriver,
 } from '@aidyagent/shared-types';
+import { sendFiles } from '../channels/send-files.js';
 import type { createLogger } from '../lib/logger';
 import { stripThinking } from '../lib/message';
 import type { PromptContext } from '../prompts/build-system-prompt';
@@ -25,7 +28,12 @@ export type PulseDeliveryResult = {
 };
 
 export type NotifyOwnerResult =
-  | { ok: true; queued: boolean }
+  | {
+      ok: true;
+      queued: boolean;
+      /** The message went out, but its file didn't. */
+      fileFailed?: boolean;
+    }
   | { ok: false; error: string };
 
 export type AssistantServiceDeps = {
@@ -37,6 +45,11 @@ export type AssistantServiceDeps = {
     channelId: string,
     target: string,
     text: string,
+  ) => Promise<boolean>;
+  sendFileToChannel: (
+    channelId: string,
+    target: string,
+    file: OutgoingChannelFile,
   ) => Promise<boolean>;
   /**
    * Aidy's own state for the briefing (approvals waiting, failed
@@ -87,7 +100,10 @@ function metadataOf(job: ScheduledJob): Record<string, unknown> {
  * came from coming out.
  */
 export class AssistantService {
-  private readonly held: string[] = [];
+  private readonly held: Array<{
+    text: string;
+    file: OutgoingChannelFile | undefined;
+  }> = [];
   private flushTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly deps: AssistantServiceDeps) {}
@@ -187,13 +203,13 @@ export class AssistantService {
   }
 
   /**
-   * Message the owner on their channel. During quiet hours the message is
+   * Message the owner on their channel, with a file if given. During quiet hours the message is
    * held until they end (unless urgent). Held messages live in memory, so
    * a restart during quiet hours drops them.
    */
   async notifyOwner(
     text: string,
-    options: { urgent?: boolean } = {},
+    options: { urgent?: boolean; file?: OutgoingChannelFile } = {},
   ): Promise<NotifyOwnerResult> {
     const owner = this.deps.getOwner();
     if (!owner?.channelId || !owner.contact?.trim()) {
@@ -206,16 +222,24 @@ export class AssistantService {
     const message = text.trim().slice(0, MAX_MESSAGE_CHARS);
     if (!message) return { ok: false, error: 'Nothing to send.' };
     if (!options.urgent && this.inQuietHours()) {
-      this.held.push(message);
+      this.held.push({ text: message, file: options.file });
       return { ok: true, queued: true };
     }
+    // The file first: a plain "yes" only counts right after the question.
+    const fileFailed =
+      options.file !== undefined &&
+      !(await this.deps.sendFileToChannel(
+        owner.channelId,
+        owner.contact.trim(),
+        options.file,
+      ));
     const sent = await this.deps.sendToChannel(
       owner.channelId,
       owner.contact.trim(),
       message,
     );
     return sent
-      ? { ok: true, queued: false }
+      ? { ok: true, queued: false, ...(fileFailed && { fileFailed }) }
       : {
           ok: false,
           error: `Couldn't reach the owner on "${owner.channelId}" (is it connected?).`,
@@ -228,11 +252,18 @@ export class AssistantService {
     const messages = this.held.splice(0, this.held.length);
     const owner = this.deps.getOwner();
     if (!owner?.channelId || !owner.contact) return;
-    for (const message of messages) {
+    for (const { text, file } of messages) {
+      if (file) {
+        await this.deps.sendFileToChannel(
+          owner.channelId,
+          owner.contact.trim(),
+          file,
+        );
+      }
       const sent = await this.deps.sendToChannel(
         owner.channelId,
         owner.contact.trim(),
-        message,
+        text,
       );
       if (!sent) {
         this.deps.logger.warn('Could not send a held message to the owner');
@@ -303,15 +334,29 @@ export class AssistantService {
     };
   }
 
-  /** Sends text to the chat a session's conversation came from, if any. */
-  async sendToConversation(sessionId: string, text: string): Promise<boolean> {
+  /**
+   * Sends a reply to the chat a session's conversation came from, if any. True
+   * unless it has no chat or the text couldn't be sent.
+   */
+  async sendToConversation(
+    sessionId: string,
+    { text, files }: ChannelReply,
+  ): Promise<boolean> {
     const route = await this.deps.sessionChannels?.find(sessionId);
     if (!route) return false;
-    return this.deps.sendToChannel(
-      route.channelId,
-      route.target,
-      text.slice(0, MAX_MESSAGE_CHARS),
-    );
+    const { channelId, target } = route;
+    const sendText = (message: string) =>
+      this.deps.sendToChannel(
+        channelId,
+        target,
+        message.slice(0, MAX_MESSAGE_CHARS),
+      );
+    if (text && !(await sendText(text))) return false;
+    await sendFiles(files, {
+      sendText,
+      sendFile: (file) => this.deps.sendFileToChannel(channelId, target, file),
+    });
+    return true;
   }
 
   // ── Scheduled prompts ──────────────────────────────────────────────────────
@@ -376,7 +421,11 @@ export class AssistantService {
   /** Sends a scheduled prompt's answer where it should go. */
   async deliverPulseResult(
     job: ScheduledJob,
-    result: { sessionId: string; reply: string },
+    result: {
+      sessionId: string;
+      reply: string;
+      files?: OutgoingChannelFile[] | undefined;
+    },
   ): Promise<PulseDeliveryResult> {
     const metadata = metadataOf(job);
     const kind = metadata['kind'];
@@ -393,7 +442,12 @@ export class AssistantService {
     }
 
     if (kind === 'reminder' && job.targetSessionId) {
-      if (await this.sendToConversation(job.targetSessionId, text)) {
+      if (
+        await this.sendToConversation(job.targetSessionId, {
+          text,
+          files: result.files ?? [],
+        })
+      ) {
         outcome.deliveredTo.push('chat');
       }
     }

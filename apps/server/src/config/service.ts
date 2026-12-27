@@ -26,9 +26,11 @@ import type {
   AppConfigServiceOptions,
   AppConfigStatus,
 } from './types';
-import type {
-  AuthMethodProvider,
-  CredentialProvider,
+import {
+  PROVIDER_PRESETS,
+  type AuthMethodProvider,
+  type CredentialProvider,
+  type TranscriptionEndpoint,
 } from '@aidyagent/shared-types';
 import {
   MCP_SEED_MANIFEST_FILE,
@@ -44,6 +46,8 @@ export class AppConfigService {
   private readonly providers: ProviderServices;
   private readonly agents: AgentRegistry;
   private readonly credentialProvider: CredentialProvider | undefined;
+  /** Of the providers in use, by id. */
+  private readonly endpoints = new Map<string, TranscriptionEndpoint>();
   private readonly authMethodProvider: AuthMethodProvider | undefined;
   private currentConfig: AidyAppConfig | undefined;
   private issues: AppConfigIssue[] = [];
@@ -329,8 +333,21 @@ export class AppConfigService {
     renameSync(tempPath, this.configPath);
   }
 
+  /** Address and key of a provider, for services other than its chat models. */
+  async getProviderEndpoint(
+    providerId: string,
+  ): Promise<TranscriptionEndpoint | undefined> {
+    const provider = this.endpoints.get(providerId);
+    if (!provider) return undefined;
+    // The key saved in the app wins, as it does for chat models.
+    const apiKey =
+      (await this.credentialProvider?.(providerId)) || provider.apiKey;
+    return apiKey ? { baseUrl: provider.baseUrl, apiKey } : undefined;
+  }
+
   private async applyConfig(config: AidyAppConfig): Promise<void> {
     this.agents.replaceAll(config.agents as Agent[]);
+    this.endpoints.clear();
 
     this.providers.registry.clear();
     this.issues = [];
@@ -361,6 +378,14 @@ export class AppConfigService {
         });
         continue;
       }
+
+      this.endpoints.set(provider.id, {
+        baseUrl:
+          result.config.baseUrl ??
+          PROVIDER_PRESETS.find((p) => p.id === provider.id)?.baseUrl ??
+          '',
+        apiKey: result.config.apiKey ?? '',
+      });
 
       const registrationOptions: {
         enabled?: boolean;

@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import type {
   ApprovalRequestsStore,
   SessionChannelsStore,
@@ -21,7 +22,10 @@ import {
   type WaitingApprovalDto,
 } from '@aidyagent/shared-types';
 import type { AgentRegistry } from '../agents/registry.js';
-import type { AssistantService } from '../assistant/service.js';
+import type {
+  AssistantService,
+  NotifyOwnerResult,
+} from '../assistant/service.js';
 import type { createLogger } from '../lib/logger.js';
 import { approvedCallId } from '../sessions/approved-call.js';
 import {
@@ -37,6 +41,7 @@ import { parseApprovalAnswer, withoutAnswerHints } from './answer.js';
 import {
   alwaysCovers,
   buildAnswerPrompt,
+  buildFileChangedPrompt,
   buildReportPrompt,
   buildStepQuestion,
   buildToolQuestion,
@@ -77,6 +82,19 @@ export type ApprovalServiceDeps = {
 const SWEEP_INTERVAL_MS = 60_000;
 /** Time for channels and connectors to reconnect after a restart. */
 const CATCH_UP_DELAY_MS = 15_000;
+
+const FILE_CHANGED = 'the file was changed after you were asked';
+
+/** The owner approved the file they saw, not what is in its place now. */
+async function fileChanged(
+  request: ApprovalRequest,
+  payload: HeldToolRequest,
+): Promise<boolean> {
+  if (!payload.file) return false;
+  const stats = await stat(payload.file.path).catch(() => undefined);
+  // A file that is gone makes the call itself fail, which says so.
+  return stats !== undefined && stats.mtimeMs > Date.parse(request.createdAt);
+}
 
 /**
  * Whether the owner is asked by a message of its own. Otherwise they are in
@@ -196,7 +214,7 @@ export class ApprovalService {
     if (asksByMessage(payload)) {
       // Sent by the sweep once they end, so a restart doesn't lose it.
       if (assistant.inQuietHours()) return true;
-      const sent = await assistant.notifyOwner(question, { urgent: true });
+      const sent = await this.sendQuestion(payload, question);
       if (sent.ok) await store.markAsked(request.id);
       return sent.ok;
     }
@@ -204,11 +222,26 @@ export class ApprovalService {
     const { driver, sessionId } = payload.startedBy;
     // A helper of the agent in the owner's chat: its own chat isn't theirs.
     if (driver === 'owner_chat' && sessionId !== payload.sessionId) {
-      return assistant.sendToConversation(sessionId, question);
+      return assistant.sendToConversation(sessionId, {
+        text: question,
+        files: [],
+      });
     }
     // In the owner's chat the run replies with the question; in the web app
     // the request shows above the message box.
     return true;
+  }
+
+  /** With the file the call would send, so the owner sees what they approve. */
+  private sendQuestion(
+    payload: ApprovalRequestPayload,
+    question: string,
+  ): Promise<NotifyOwnerResult> {
+    const file = payload.kind === 'tool' ? payload.file : undefined;
+    return this.deps.assistant.notifyOwner(question, {
+      urgent: true,
+      ...(file && { file }),
+    });
   }
 
   private async describeAsker(
@@ -250,7 +283,7 @@ export class ApprovalService {
     for (const request of pending) {
       if (request.askedAt !== null || !asksByMessage(request.payload)) continue;
       const question = this.questionFor(request);
-      const sent = await assistant.notifyOwner(question, { urgent: true });
+      const sent = await this.sendQuestion(request.payload, question);
       // Most likely the channel is reconnecting; the next sweep tries again.
       if (!sent.ok) return;
       await store.markAsked(request.id);
@@ -511,8 +544,10 @@ export class ApprovalService {
   ): Promise<void> {
     const { sessions, store } = this.deps;
     const { sessionId, agentId, startedBy } = payload;
-    const approved = request.status === 'approved';
     await sessions.waitUntilIdle(sessionId);
+    const changed =
+      request.status === 'approved' && (await fileChanged(request, payload));
+    const approved = request.status === 'approved' && !changed;
     // Marked before it runs, so a restart from here on can't run it twice.
     if (!(await store.start(request.id))) return;
     if (!(await sessions.getSession(sessionId))) {
@@ -521,6 +556,7 @@ export class ApprovalService {
       }
       return;
     }
+    if (changed) await this.reportFailure(request, payload, FILE_CHANGED);
 
     if (approved && payload.scope === 'browser') {
       sessions.openBrowserWindow(sessionId, startedBy);
@@ -530,7 +566,9 @@ export class ApprovalService {
       sessionId,
       agentId,
       origin: 'approval',
-      content: buildAnswerPrompt(request, payload),
+      content: changed
+        ? buildFileChangedPrompt(request, payload)
+        : buildAnswerPrompt(request, payload),
       startedBy,
       ...(approved &&
         payload.scope !== 'browser' && { approvedCall: payload.call }),
@@ -596,10 +634,8 @@ export class ApprovalService {
   ): Promise<void> {
     const { driver, sessionId } = startedBy;
     if (driver !== 'owner_chat' && driver !== 'customer_chat') return;
-    if (!result.ok || !result.text) return;
-    if (
-      !(await this.deps.assistant.sendToConversation(sessionId, result.text))
-    ) {
+    if (!result.ok || (!result.text && result.files.length === 0)) return;
+    if (!(await this.deps.assistant.sendToConversation(sessionId, result))) {
       this.deps.logger.warn('Could not send the reply after an approval', {
         sessionId,
       });

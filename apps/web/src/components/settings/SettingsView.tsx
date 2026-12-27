@@ -107,11 +107,13 @@ export function SettingsView() {
   const handleAssistantChange = (patch: {
     owner?: AppConfig['owner'];
     timezone?: string;
+    transcription?: AppConfig['transcription'];
   }) => {
     setLocalConfig((prev) => {
       if (!prev) return prev;
       const next: AppConfig = { ...prev };
       if ('owner' in patch) next.owner = patch.owner;
+      if ('transcription' in patch) next.transcription = patch.transcription;
       if ('timezone' in patch) {
         const { timezone: _old, ...defaults } = prev.defaults;
         next.defaults = patch.timezone

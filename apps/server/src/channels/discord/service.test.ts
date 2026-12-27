@@ -90,6 +90,7 @@ describe('DiscordChannel', () => {
     MockClient.nextLoginError = null;
     submit = vi.fn(async () => ({
       ok: true as const,
+      files: [],
       assistantMessage: { content: 'reply!' },
     }));
     deps = {
@@ -133,6 +134,7 @@ describe('DiscordChannel', () => {
       guildId: null,
       channelId: 'chan-1',
       content: 'hello bot',
+      attachments: new Map(),
       mentions: { has: vi.fn(() => false) },
       reply: vi.fn(async () => {}),
       ...overrides,
@@ -290,9 +292,67 @@ describe('DiscordChannel', () => {
     ]);
   });
 
+  it('reads an attached file and sends files back', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))),
+    );
+    try {
+      const saveFile = vi.fn(async () => ({ id: 'f1' }));
+      deps.mediaServices = {
+        attachments: {
+          saveFile,
+          bytesReceivedSince: async () => 0,
+          delete: async () => true,
+        } as unknown as NonNullable<
+          DiscordChannelDeps['mediaServices']
+        >['attachments'],
+      };
+      submit.mockResolvedValue({
+        ok: true,
+        assistantMessage: { content: '' },
+        files: [{ path: '/w/a.png', mimeType: 'image/png', name: 'a.png' }],
+      });
+      const send = vi.fn(async () => {});
+      const { client } = await connected(cfg());
+      Object.assign(client, {
+        channels: { fetch: async () => ({ send, isTextBased: () => true }) },
+      });
+      const m = message({
+        content: '',
+        attachments: new Map([
+          [
+            '1',
+            {
+              url: 'https://cdn.discordapp.com/a.csv',
+              name: 'a.csv',
+              size: 3,
+              contentType: 'text/csv; charset=utf-8',
+              duration: null,
+            },
+          ],
+        ]),
+      });
+      client.emitMessage(m);
+      await vi.waitFor(() => expect(send).toHaveBeenCalled(), {
+        timeout: 5_000,
+      });
+      expect(saveFile).toHaveBeenCalledWith(
+        expect.objectContaining({ mimeType: 'text/plain', name: 'a.csv' }),
+      );
+      expect(send).toHaveBeenCalledWith({
+        files: [{ attachment: '/w/a.png', name: 'a.png' }],
+      });
+      expect(m.reply).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('strips <think> blocks from the reply by default', async () => {
     submit.mockResolvedValue({
       ok: true,
+      files: [],
       assistantMessage: { content: '<think>reasoning...</think>Answer.' },
     });
     const { client } = await connected(cfg());
@@ -305,6 +365,7 @@ describe('DiscordChannel', () => {
   it('leaves <think> blocks in the reply when config.stripThinking is false', async () => {
     submit.mockResolvedValue({
       ok: true,
+      files: [],
       assistantMessage: { content: '<think>reasoning...</think>Answer.' },
     });
     const { client } = await connected(cfg({ stripThinking: false }));

@@ -233,9 +233,10 @@ describe('channel_send', () => {
     get: (id: string) => (id === 'wa' ? channel : undefined),
     getAll: () => [channel],
   } as unknown as ChannelRegistry;
+  const workspace = { validatePath: (_agent: string, path: string) => path };
 
   it('sends on the channel', async () => {
-    const tool = createChannelSendTool(() => registry);
+    const tool = createChannelSendTool(() => registry, { workspace });
     const result = await tool.execute(
       { channelId: 'wa', to: '+52 155 1234 5678', text: 'Hola' },
       CTX,
@@ -245,7 +246,7 @@ describe('channel_send', () => {
   });
 
   it('explains unknown channels and failed sends', async () => {
-    const tool = createChannelSendTool(() => registry);
+    const tool = createChannelSendTool(() => registry, { workspace });
     const unknown = await tool.execute(
       { channelId: 'sms', to: '1', text: 'x' },
       CTX,

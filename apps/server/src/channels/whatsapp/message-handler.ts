@@ -1,8 +1,10 @@
 import type { FastifyBaseLogger } from 'fastify';
+import type { ChannelMedia, ChannelReply } from '@aidyagent/shared-types';
 import type { SessionMessageService } from '../../sessions/service.js';
 import {
   handleInboundChannelMessage,
   type ChannelApprovals,
+  type ChannelMediaServices,
   type ChannelWorkflowTriggers,
   type SessionRoute,
 } from '../message-handler.js';
@@ -32,6 +34,8 @@ export async function handleInboundWhatsAppMessage(params: {
    */
   candidateIds?: string[];
   text: string;
+  media?: ChannelMedia[] | undefined;
+  mediaServices?: ChannelMediaServices | undefined;
   channelId: string;
   agentId: string;
   allowlist: string[] | undefined;
@@ -47,12 +51,14 @@ export async function handleInboundWhatsAppMessage(params: {
   replyTarget?: string;
   recordRoute?: ((route: SessionRoute) => Promise<void>) | undefined;
   approvals?: ChannelApprovals | undefined;
-}): Promise<string | null> {
+}): Promise<ChannelReply | null> {
   return handleInboundChannelMessage({
     channelType: 'whatsapp',
     senderId: params.waId,
     ...(params.candidateIds ? { candidateIds: params.candidateIds } : {}),
     text: params.text,
+    media: params.media,
+    mediaServices: params.mediaServices,
     channelId: params.channelId,
     agentId: params.agentId,
     allowlist: params.allowlist,

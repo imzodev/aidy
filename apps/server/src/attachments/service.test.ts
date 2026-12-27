@@ -25,7 +25,7 @@ describe('kindForMimeType', () => {
   });
 
   it('returns null for unsupported types', () => {
-    expect(kindForMimeType('text/plain')).toBeNull();
+    expect(kindForMimeType('text/html')).toBeNull();
     expect(kindForMimeType('video/quicktime')).toBeNull();
   });
 });

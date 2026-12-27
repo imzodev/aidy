@@ -3,18 +3,22 @@ import {
   handleInboundWhatsAppMessage,
   clearSessionMapForTesting,
 } from './message-handler.js';
+import type { OutgoingChannelFile } from '@aidyagent/shared-types';
 import type { SessionRecord } from '../../types.js';
 
 const mockSessionService = {
   listSessions: vi.fn<() => Promise<SessionRecord[]>>(),
   createSession: vi.fn<() => Promise<SessionRecord>>(),
-  submitMessageNonStreaming:
-    vi.fn<
-      () => Promise<
-        | { ok: true; assistantMessage: { content: string } }
-        | { ok: false; error: { code: string; message: string } }
-      >
-    >(),
+  submitMessageNonStreaming: vi.fn<
+    () => Promise<
+      | {
+          ok: true;
+          assistantMessage: { content: string };
+          files: OutgoingChannelFile[];
+        }
+      | { ok: false; error: { code: string; message: string } }
+    >
+  >(),
 };
 
 const mockLogger = {
@@ -45,6 +49,7 @@ beforeEach(() => {
   });
   mockSessionService.submitMessageNonStreaming.mockResolvedValue({
     ok: true,
+    files: [],
     assistantMessage: { content: 'Hello human!' },
   });
 });
@@ -55,7 +60,7 @@ describe('handleInboundWhatsAppMessage', () => {
       ...baseParams,
       allowlist: ['15551234567'],
     });
-    expect(reply).toBe('Hello human!');
+    expect(reply?.text).toBe('Hello human!');
   });
 
   it('allows sender when any candidate id matches the allowlist (LID addressing)', async () => {
@@ -66,7 +71,7 @@ describe('handleInboundWhatsAppMessage', () => {
       candidateIds: ['111222333', '15551234567'],
       allowlist: ['15551234567'],
     });
-    expect(reply).toBe('Hello human!');
+    expect(reply?.text).toBe('Hello human!');
     expect(mockSessionService.submitMessageNonStreaming).toHaveBeenCalled();
   });
 
@@ -95,7 +100,7 @@ describe('handleInboundWhatsAppMessage', () => {
       ...baseParams,
       allowlist: [],
     });
-    expect(reply).toBe('Hello human!');
+    expect(reply?.text).toBe('Hello human!');
     expect(mockSessionService.submitMessageNonStreaming).toHaveBeenCalled();
   });
 
@@ -104,7 +109,7 @@ describe('handleInboundWhatsAppMessage', () => {
       ...baseParams,
       allowlist: undefined,
     });
-    expect(reply).toBe('Hello human!');
+    expect(reply?.text).toBe('Hello human!');
     expect(mockSessionService.submitMessageNonStreaming).toHaveBeenCalled();
   });
 
@@ -153,7 +158,7 @@ describe('handleInboundWhatsAppMessage', () => {
           allowlist: ['someone-else'],
           approvals: approvals(reply),
         }),
-      ).toBe(reply);
+      ).toEqual({ text: reply, files: [] });
     }
     expect(mockSessionService.submitMessageNonStreaming).not.toHaveBeenCalled();
   });
@@ -168,7 +173,7 @@ describe('handleInboundWhatsAppMessage', () => {
         driverOf: () => 'customer_chat',
       },
     });
-    expect(reply).toBe('Hello human!');
+    expect(reply?.text).toBe('Hello human!');
   });
 
   it('returns null and logs error when agent invocation fails', async () => {

@@ -1,4 +1,7 @@
-import type { ChannelStatus } from '@aidyagent/shared-types';
+import type {
+  ChannelStatus,
+  OutgoingChannelFile,
+} from '@aidyagent/shared-types';
 
 /**
  * Base channel interface - all channels must implement this.
@@ -52,6 +55,8 @@ export interface IChannel {
    * when the channel isn't connected or the chat can't be reached.
    */
   send?(target: string, text: string): Promise<boolean>;
+  /** Same as `send`, for a file on this computer. */
+  sendFile?(target: string, file: OutgoingChannelFile): Promise<boolean>;
 
   /** Optional QR code getter for channels that support QR (e.g., WhatsApp) */
   getQr?: () => string | null;

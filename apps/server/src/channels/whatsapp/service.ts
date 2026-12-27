@@ -1,18 +1,34 @@
 import makeWASocket, {
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  type AnyMessageContent,
+  type WAMessage,
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import QRCode from 'qrcode';
 import { EventEmitter } from 'node:events';
 import type { IQrChannel } from '../interface.js';
-import type { ChannelStatus } from '@aidyagent/shared-types';
+import type {
+  ChannelMedia,
+  ChannelStatus,
+  OutgoingChannelFile,
+} from '@aidyagent/shared-types';
 import type { WhatsAppChannelConfig } from '@aidyagent/config';
 import type { WhatsAppChannelDeps } from './types.js';
 import { createWhatsAppAuthStore } from './auth-store.js';
 import { handleInboundWhatsAppMessage } from './message-handler.js';
-import { bareId, extractText, resolveSenderIds } from './inbound.js';
+import { readLimited } from '../incoming-media.js';
+import { sendFiles } from '../send-files.js';
+import {
+  bareId,
+  extractMedia,
+  extractText,
+  isFeed,
+  resolveSenderIds,
+} from './inbound.js';
+import { toWhatsAppFile } from './outbound.js';
 
 /**
  * WhatsApp channel implementation using Baileys.
@@ -194,97 +210,165 @@ export class WhatsAppChannel extends EventEmitter implements IQrChannel {
     this.socket.ev.on('messages.upsert', async ({ messages, type }) => {
       if (type !== 'notify') return;
 
+      // Started one after the other but not waited for, so an album's photos
+      // are answered together. A chat still gets one answer at a time.
+      const answers: Promise<void>[] = [];
       for (const msg of messages) {
-        // Skip our own outbound replies echoing back — prevents reply loops
-        // (a bot reply in the self-chat re-arrives as a fromMe message).
-        if (msg.key.id && this.sentMessageIds.has(msg.key.id)) {
-          this.sentMessageIds.delete(msg.key.id);
-          continue;
-        }
-
-        // fromMe messages are the account owner's own. Only action them in the
-        // self-chat ("Message Yourself"), so the bot works as a personal
-        // assistant there without hijacking messages the user sends to other
-        // people. Messages from others arrive with fromMe=false and are always
-        // processed.
-        if (msg.key.fromMe && !this.isSelfChat(msg.key)) continue;
-
-        const text = extractText(msg.message);
-        if (!text) continue;
-
-        // WhatsApp may address the sender by phone number (PN) or Linked
-        // Identity (LID). Resolve every id form — including the PN behind a
-        // LID — so phone-number allowlists and pre-LID session keys still work.
-        const { primary: waId, candidates } = await resolveSenderIds(
-          msg.key,
-          (lidJid) => this.resolvePnForLid(lidJid),
-        );
-
-        if (!waId) {
-          this.deps.logger.warn(
-            { channelId: this.id, key: msg.key },
-            'whatsapp: could not resolve sender id for inbound message, skipping',
-          );
-          continue;
-        }
-
-        try {
-          const reply = await handleInboundWhatsAppMessage({
-            waId,
-            candidateIds: candidates,
-            text,
-            channelId: this.id,
-            agentId: this.config.agentId,
-            allowlist: this.config.allowlist,
-            stripThinking: this.config.stripThinking,
-            sessionService: this.deps.sessionService,
-            logger: this.deps.logger,
-            workflowTriggers: this.deps.getWorkflowTriggers?.(),
-            replyTarget: msg.key.remoteJid!,
-            recordRoute: this.deps.recordSessionRoute,
-            approvals: this.deps.getApprovals?.(),
-          });
-
-          if (reply && this.socket) {
-            const text = await this.checkOutgoing(msg.key.remoteJid!, reply);
-            const sent = await this.socket.sendMessage(msg.key.remoteJid!, {
-              text,
-            });
-            // Remember the id so the echo of our own reply is ignored above.
-            if (sent?.key?.id) this.sentMessageIds.add(sent.key.id);
-            this.deps.onSent?.(this.id, msg.key.remoteJid!, text);
-          }
-        } catch (err) {
-          this.deps.logger.error(
-            { err, waId, channelId: this.id },
-            'whatsapp: unhandled error processing inbound message',
-          );
-        }
+        const sender = await this.senderOf(msg);
+        if (sender) answers.push(this.answer(msg, sender));
       }
+      await Promise.all(answers);
     });
+  }
+
+  /** Who wrote a message that needs an answer, or null for all others. */
+  private async senderOf(
+    msg: WAMessage,
+  ): Promise<{ primary: string; candidates: string[] } | null> {
+    if (isFeed(msg.key.remoteJid)) return null;
+
+    // Skip our own outbound replies echoing back — prevents reply loops
+    // (a bot reply in the self-chat re-arrives as a fromMe message).
+    if (msg.key.id && this.sentMessageIds.has(msg.key.id)) {
+      this.sentMessageIds.delete(msg.key.id);
+      return null;
+    }
+
+    // fromMe messages are the account owner's own. Only action them in the
+    // self-chat ("Message Yourself"), so the bot works as a personal
+    // assistant there without hijacking messages the user sends to other
+    // people. Messages from others arrive with fromMe=false and are always
+    // processed.
+    if (msg.key.fromMe && !this.isSelfChat(msg.key)) return null;
+    if (!extractText(msg.message) && !extractMedia(msg.message)) return null;
+
+    // WhatsApp may address the sender by phone number (PN) or Linked
+    // Identity (LID). Resolve every id form — including the PN behind a
+    // LID — so phone-number allowlists and pre-LID session keys still work.
+    const sender = await resolveSenderIds(msg.key, (lidJid) =>
+      this.resolvePnForLid(lidJid),
+    );
+    if (sender.primary) return sender;
+    this.deps.logger.warn(
+      { channelId: this.id, key: msg.key },
+      'whatsapp: could not resolve sender id for inbound message, skipping',
+    );
+    return null;
+  }
+
+  private async answer(
+    msg: WAMessage,
+    sender: { primary: string; candidates: string[] },
+  ): Promise<void> {
+    const jid = msg.key.remoteJid!;
+    const media = this.mediaOf(msg);
+    try {
+      const reply = await handleInboundWhatsAppMessage({
+        waId: sender.primary,
+        candidateIds: sender.candidates,
+        text: extractText(msg.message),
+        media: media ? [media] : [],
+        mediaServices: this.deps.mediaServices,
+        channelId: this.id,
+        agentId: this.config.agentId,
+        allowlist: this.config.allowlist,
+        stripThinking: this.config.stripThinking,
+        sessionService: this.deps.sessionService,
+        logger: this.deps.logger,
+        workflowTriggers: this.deps.getWorkflowTriggers?.(),
+        replyTarget: jid,
+        recordRoute: this.deps.recordSessionRoute,
+        approvals: this.deps.getApprovals?.(),
+      });
+      if (!reply) return;
+
+      if (reply.text && this.socket) {
+        const text = await this.checkOutgoing(jid, reply.text);
+        await this.post(jid, { text });
+        this.deps.onSent?.(this.id, jid, text);
+      }
+      await sendFiles(reply.files, {
+        sendFile: (file) => this.sendFile(jid, file),
+        sendText: (text) => this.send(jid, text),
+      });
+    } catch (err) {
+      this.deps.logger.error(
+        { err, waId: sender.primary, channelId: this.id },
+        'whatsapp: unhandled error processing inbound message',
+      );
+    }
+  }
+
+  /** What a message carries besides text; fetched only when it is needed. */
+  private mediaOf(msg: WAMessage): ChannelMedia | null {
+    const media = extractMedia(msg.message);
+    if (!media) return null;
+    return {
+      ...media,
+      download: async (maxBytes) => {
+        const { socket } = this;
+        if (!socket) throw new Error('WhatsApp is not connected');
+        const stream = await downloadMediaMessage(
+          msg,
+          'stream',
+          {},
+          {
+            logger: this.deps.logger,
+            reuploadRequest: (message) => socket.updateMediaMessage(message),
+          },
+        );
+        return readLimited(stream, maxBytes);
+      },
+    };
   }
 
   private async checkOutgoing(jid: string, text: string): Promise<string> {
     return (await this.deps.beforeSend?.(this.id, jid, text)) ?? text;
   }
 
-  async send(target: string, message: string): Promise<boolean> {
-    if (!this.socket || this.status !== 'connected') return false;
-    // A bare phone number ("+52 155 1234 5678") → its chat id.
-    const jid = target.includes('@')
+  /** Sends a message, and remembers it so its echo isn't handled as input. */
+  private async post(jid: string, content: AnyMessageContent): Promise<void> {
+    if (!this.socket) throw new Error('WhatsApp is not connected');
+    const sent = await this.socket.sendMessage(jid, content);
+    if (sent?.key?.id) this.sentMessageIds.add(sent.key.id);
+  }
+
+  /** A bare phone number ("+52 155 1234 5678") → its chat id. */
+  private toJid(target: string): string {
+    return target.includes('@')
       ? target
       : `${target.replace(/\D/g, '')}@s.whatsapp.net`;
+  }
+
+  async send(target: string, message: string): Promise<boolean> {
+    if (!this.socket || this.status !== 'connected') return false;
+    const jid = this.toJid(target);
     try {
       const text = await this.checkOutgoing(jid, message);
-      const sent = await this.socket.sendMessage(jid, { text });
-      // Remember the id so the echo of this message isn't handled as input.
-      if (sent?.key?.id) this.sentMessageIds.add(sent.key.id);
+      await this.post(jid, { text });
       this.deps.onSent?.(this.id, jid, text);
       return true;
     } catch (err) {
       this.deps.logger.error(
         { err, channelId: this.id },
         'whatsapp: failed to send message',
+      );
+      return false;
+    }
+  }
+
+  async sendFile(target: string, file: OutgoingChannelFile): Promise<boolean> {
+    if (!this.socket || this.status !== 'connected') return false;
+    const jid = this.toJid(target);
+    try {
+      const name = await this.checkOutgoing(jid, file.name);
+      await this.post(jid, toWhatsAppFile({ ...file, name }));
+      this.deps.onSent?.(this.id, jid, '');
+      return true;
+    } catch (err) {
+      this.deps.logger.error(
+        { err, channelId: this.id, mimeType: file.mimeType },
+        'whatsapp: failed to send file',
       );
       return false;
     }

@@ -1,9 +1,10 @@
-import type { WorkspaceService } from '../../workspace/service';
 import type { BuiltinTool } from '@aidyagent/runtime';
+import type { ChatFileDeps } from './chat-file';
 import { createMediaShareTool } from './share';
 
 export { createMediaShareTool } from './share';
 export type { MediaShareResult } from './share';
+export { resolveChatFile, type ChatFileDeps } from './chat-file';
 
 /**
  * Returns all media builtin tools backed by the given services.
@@ -11,6 +12,6 @@ export type { MediaShareResult } from './share';
  * Register them selectively per-agent via `tools` in the agent config:
  *   "tools": ["media_share"]
  */
-export function createMediaTools(workspace: WorkspaceService): BuiltinTool[] {
-  return [createMediaShareTool(workspace)];
+export function createMediaTools(deps: ChatFileDeps): BuiltinTool[] {
+  return [createMediaShareTool(deps.workspace, deps.getAttachments)];
 }

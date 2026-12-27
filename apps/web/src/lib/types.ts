@@ -86,6 +86,7 @@ import type {
   SessionRun as SharedSessionRun,
   SessionMessageAttachment,
   AgentIdentity,
+  TranscriptionConfig,
 } from '@aidyagent/shared-types';
 
 // Attachment metadata on a session message. Declared in shared-types
@@ -586,6 +587,7 @@ export type AppConfig = {
   agents: AgentConfig[];
   channels?: ChannelConfig[];
   owner?: OwnerConfig;
+  transcription?: TranscriptionConfig;
   // Non-optional: executionConfigSchema.optional().default({}) guarantees
   // this is always present on a parsed config (unlike `channels`/`mcpServers`,
   // which genuinely round-trip as absent).

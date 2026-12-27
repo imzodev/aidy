@@ -118,6 +118,8 @@ export function resolveToolApproval(
 export function describeAllowRule(rule: string): string {
   const exec = /^exec_run\(([\s\S]*)\)$/.exec(rule);
   if (exec) return `shell: ${exec[1] ?? ''}`;
+  const file = /^media_share\(([\s\S]*)\)$/.exec(rule);
+  if (file) return `sending the file ${file[1] ?? ''}`;
   if (rule === 'browser') return 'browser actions';
   if (rule === 'code_check') return 'code checks';
   const [server, tool] = rule.split('::');

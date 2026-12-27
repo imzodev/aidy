@@ -22,7 +22,7 @@
 
 import { BuiltinToolRegistry } from './registry';
 import { createWorkspaceTools } from './workspace';
-import { createMediaTools } from './media';
+import { createMediaTools, type ChatFileDeps } from './media';
 import { createCodeTools } from './code';
 import { createExecTools } from './exec';
 import { createGitTools } from './git/index.js';
@@ -107,7 +107,9 @@ export type BuiltinToolRegistryDeps = {
    */
   getTaskScheduleService?: () => TaskScheduleService | undefined;
   /** Owner notifications and reminders (notify_owner, reminder_*). */
-  assistant?: import('./assistant/index.js').AssistantToolDeps;
+  assistant?: Omit<import('./assistant/index.js').AssistantToolDeps, 'files'>;
+  /** Files received in chats, which tools can pass on. */
+  getAttachments?: ChatFileDeps['getAttachments'];
   /** Connected channels, for channel_send. */
   getChannels?: () => import('../channels').ChannelRegistry | undefined;
 };
@@ -124,12 +126,16 @@ export function createBuiltinToolRegistry(
   deps: BuiltinToolRegistryDeps,
 ): BuiltinToolRegistry {
   const registry = new BuiltinToolRegistry();
+  const chatFiles: ChatFileDeps = {
+    workspace: deps.workspace,
+    getAttachments: deps.getAttachments,
+  };
 
   for (const tool of createWorkspaceTools(deps.workspace)) {
     registry.register(tool);
   }
 
-  for (const tool of createMediaTools(deps.workspace)) {
+  for (const tool of createMediaTools(chatFiles)) {
     registry.register(tool);
   }
 
@@ -215,7 +221,7 @@ export function createBuiltinToolRegistry(
   }
 
   if (deps.getChannels) {
-    registry.register(createChannelSendTool(deps.getChannels));
+    registry.register(createChannelSendTool(deps.getChannels, chatFiles));
   }
 
   if (deps.pulses) {
@@ -225,7 +231,10 @@ export function createBuiltinToolRegistry(
   }
 
   if (deps.assistant) {
-    for (const tool of createAssistantTools(deps.assistant)) {
+    for (const tool of createAssistantTools({
+      ...deps.assistant,
+      files: chatFiles,
+    })) {
       registry.register(tool);
     }
   }

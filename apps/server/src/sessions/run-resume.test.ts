@@ -122,7 +122,10 @@ describe('recoverInterruptedRuns', () => {
     );
     await recoverInterruptedRuns(ctx.deps);
     await flush();
-    expect(ctx.sendToConversation).toHaveBeenCalledWith('s1', 'All set.');
+    expect(ctx.sendToConversation).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ text: 'All set.', files: [] }),
+    );
   });
 
   it('does not complete or deliver a run that stopped for a choice', async () => {
