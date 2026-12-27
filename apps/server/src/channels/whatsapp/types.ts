@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type {
   ChannelApprovals,
+  ChannelMediaServices,
   ChannelWorkflowTriggers,
   SessionRoute,
 } from '../message-handler.js';
@@ -19,12 +20,14 @@ export type WhatsAppChannelDeps = {
   /** Remember which chat a session replies to. */
   recordSessionRoute?: (route: SessionRoute) => Promise<void>;
   getApprovals?: () => ChannelApprovals | undefined;
+  /** Photos, voice notes and files; without it only text is read. */
+  mediaServices?: ChannelMediaServices | undefined;
   /** Checks a message just before it is sent, and may change it. */
   beforeSend?: (
     channelId: string,
     target: string,
     text: string,
   ) => Promise<string>;
-  /** Told about every message sent, after it went out. */
+  /** Told about every message sent, after it went out. Empty = a file. */
   onSent?: (channelId: string, target: string, text: string) => void;
 };

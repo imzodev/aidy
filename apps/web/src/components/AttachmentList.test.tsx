@@ -140,6 +140,26 @@ describe('AttachmentList', () => {
     ).toHaveAttribute('href', 'blob:pdf');
   });
 
+  it('renders a text file as a link, not as a PDF', async () => {
+    vi.mocked(api.fetchAttachmentObjectUrl).mockResolvedValue('blob:text');
+    vi.mocked(pdfCover.renderPdfCover).mockClear();
+    render(() => (
+      <AttachmentList
+        attachments={[
+          attachment({
+            kind: 'document',
+            mimeType: 'text/plain',
+            name: 'factura.xml',
+          }),
+        ]}
+      />
+    ));
+    const link = await screen.findByRole('link', { name: 'factura.xml' });
+    await vi.waitFor(() => expect(link).toHaveAttribute('href', 'blob:text'));
+    expect(screen.queryByText('PDF')).toBeNull();
+    expect(pdfCover.renderPdfCover).not.toHaveBeenCalled();
+  });
+
   it('still opens a PDF whose page cannot be drawn', async () => {
     vi.mocked(api.fetchAttachmentObjectUrl).mockResolvedValue('blob:pdf');
     vi.mocked(pdfCover.renderPdfCover).mockRejectedValue(new Error('bad'));

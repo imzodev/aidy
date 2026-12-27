@@ -5,6 +5,7 @@ import {
   forwardStreamEvent,
 } from '../dispatch/forward-stream-event.js';
 import { stripThinking } from '../lib/message.js';
+import type { OutgoingChannelFile } from '@aidyagent/shared-types';
 import type { SessionMessageService } from './service.js';
 import type { SubmitMessageInput } from './types.js';
 
@@ -20,6 +21,8 @@ export type ServerRunResult =
       runId: string;
       /** The reply, without the model's thinking. */
       text: string;
+      /** Files to send with it, if the chat is on a channel. */
+      files: OutgoingChannelFile[];
       /** It stopped on a card for the person, which is already on screen. */
       suspended: boolean;
     }
@@ -73,13 +76,14 @@ export async function startServerRun(
     | typeof result.assistantMessage
     | undefined;
   if (!reply || run.metadata?.['suspended'] === true) {
-    return { ok: true, runId: run.id, text: '', suspended: true };
+    return { ok: true, runId: run.id, text: '', files: [], suspended: true };
   }
   if (runEvents) emitRunCompleted(runEvents, ids, run);
   return {
     ok: true,
     runId: run.id,
     text: stripThinking(reply.content ?? '').trim(),
+    files: result.sharedFiles ?? [],
     suspended: false,
   };
 }

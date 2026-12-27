@@ -487,6 +487,17 @@ export const ownerConfigSchema = z.object({
 
 export type OwnerConfig = z.infer<typeof ownerConfigSchema>;
 
+/** Turning voice notes from chat channels into text. */
+export const transcriptionConfigSchema = z.object({
+  /**
+   * `auto` = the first connected provider that can do it, `off` = never, or
+   * a provider id.
+   */
+  provider: z.string().min(1).default('auto'),
+  /** Overrides the model; needed for a provider Aidy has no model for. */
+  model: z.string().min(1).optional(),
+});
+
 export const appConfigSchema = z
   .object({
     version: z.number().int().positive().default(1),
@@ -509,6 +520,7 @@ export const appConfigSchema = z
     execution: executionConfigSchema.optional().default({}),
     /** Who Aidy works for and where to reach them. */
     owner: ownerConfigSchema.optional(),
+    transcription: transcriptionConfigSchema.optional(),
     /**
      * Author of commits made by agents' git tools. Unset: the agent's name
      * and `<agentId>@agents.aidy.invalid`.

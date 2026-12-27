@@ -85,6 +85,14 @@ export function buildAnswerPrompt(
   return `[The owner approved ${what}. Aidy runs it now, exactly as approved; the result follows. Check it, continue from there and tell the person in this chat how it went.]`;
 }
 
+/** For a yes that no longer counts, because it was about another file. */
+export function buildFileChangedPrompt(
+  request: ApprovalRequest,
+  payload: HeldToolRequest,
+): string {
+  return `[The owner approved request ${request.code} (${oneLine(payload.title)}), but the file was changed after they saw it, so it was not sent. If it should still go out, send it again: the owner is asked about the new file.]`;
+}
+
 /** Passes a helper agent's outcome back to the chat the work came from. */
 export function buildReportPrompt(
   request: ApprovalRequest,

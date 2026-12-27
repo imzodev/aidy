@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyBaseLogger } from 'fastify';
@@ -9,6 +9,7 @@ import { ok, type Message, type ModelRequest } from '@aidyagent/runtime';
 import type { AgentToolApproval } from '@aidyagent/shared-types';
 import { AgentRegistry } from '../agents/registry';
 import { AssistantService } from '../assistant/service';
+import { AttachmentService } from '../attachments/service';
 import {
   clearSessionMapForTesting,
   handleInboundChannelMessage,
@@ -19,7 +20,12 @@ import type { ProviderServices } from '../providers';
 import { SessionMessageService } from '../sessions/service';
 import type { TaskService } from '../tasks/service';
 import { createAgentsInvokeAndWaitTool } from '../tools/agents/invoke';
+import { createMediaTools } from '../tools/media';
 import { BuiltinToolRegistry } from '../tools/registry';
+import {
+  createWorkspaceService,
+  type WorkspaceService,
+} from '../workspace/service';
 import { ApprovalService } from './service.js';
 
 const OWNER_PHONE = '5215550001111';
@@ -60,6 +66,7 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
   let requests: ModelRequest[];
   let gmail: ReturnType<typeof vi.fn>;
   let audit: string[];
+  let workspace: WorkspaceService;
 
   const textsTo = (phone: string) =>
     sent.filter((m) => m.to === chatOf(phone)).map((m) => m.text);
@@ -74,6 +81,16 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
     const text = await approvals.checkOutgoing('wa', to, message);
     sent.push({ to, text });
     approvals.noteSent('wa', to, text);
+    return true;
+  };
+
+  const deliverFile = async (target: string, name: string) => {
+    if (!connected) return false;
+    const to = target.includes('@')
+      ? target
+      : chatOf(target.replace(/\D/g, ''));
+    sent.push({ to, text: `[file ${name}]` });
+    approvals.noteSent('wa', to, '');
     return true;
   };
 
@@ -102,8 +119,9 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
         driverOf: (m) => assistant.chatDriver(m),
       },
     });
-    if (reply) await deliver(chat, reply);
-    return reply;
+    if (reply?.text) await deliver(chat, reply.text);
+    for (const file of reply?.files ?? []) await deliverFile(chat, file.name);
+    return reply && reply.text;
   };
 
   const waiting = () => approvals.listForWeb();
@@ -120,10 +138,15 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       sessionChannels: db.repositories.sessionChannels,
       jobsRepo: undefined,
       sendToChannel: (_channel, target, text) => deliver(target, text),
+      sendFileToChannel: (_channel, target, file) =>
+        deliverFile(target, file.name),
       askAboutStep: (step) => approvals.askAboutStep(step),
       logger: createLogger('test'),
     });
     const builtinTools = new BuiltinToolRegistry();
+    for (const tool of createMediaTools({ workspace })) {
+      builtinTools.register(tool);
+    }
     builtinTools.register(
       createAgentsInvokeAndWaitTool({
         registry: agents,
@@ -143,6 +166,11 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
     sessions = new SessionMessageService({
       agents,
       builtinTools,
+      workspace,
+      attachments: new AttachmentService({
+        repository: db.repositories.messageAttachments,
+        baseDir: join(dir, 'attachments'),
+      }),
       mcp: {
         isConnected: () => true,
         getTools: () => gmailTools,
@@ -208,7 +236,7 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
         systemPrompt: `I am the ${id}`,
         model: 'mock/mock',
         version: 1,
-        tools: ['agents_invoke_await', 'tasks_create'],
+        tools: ['agents_invoke_await', 'tasks_create', 'media_share'],
         mcpServers: [{ id: 'gmail' }],
         ...(toolApproval ? { toolApproval } : {}),
       })),
@@ -221,6 +249,7 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       kind: 'sqlite',
       sqlitePath: join(dir, 'test.db'),
     });
+    workspace = createWorkspaceService({ baseDir: join(dir, 'workspaces') });
     owner = {
       channelId: 'wa',
       contact: `+${OWNER_PHONE}`,
@@ -434,6 +463,92 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       await receive(OWNER_PHONE, `yes ${code}`);
       await until(() => textsTo(OWNER_PHONE).length === 3);
       expect(textsTo(OWNER_PHONE)[2]).toContain('Gmail is not signed in');
+    });
+  });
+
+  describe('a file for a customer', () => {
+    const SHARE: Step = {
+      call: 'media_share',
+      args: { path: 'quotes/ana.pdf', name: 'Quote.pdf' },
+    };
+    const askForQuote = async () => {
+      script['support'] = [SHARE, { say: 'I will send it soon.' }];
+      await receive(CUSTOMER_PHONE, 'Can I have my quote?');
+      return (await waiting()).at(-1)?.code;
+    };
+    const writeQuote = async () => {
+      await workspace.ensureWorkspace('support');
+      await workspace.writeFile('support', 'quotes/ana.pdf', '%PDF-1.4');
+      // Written well before anyone asks for it.
+      const path = workspace.validatePath('support', 'quotes/ana.pdf');
+      const earlier = new Date(Date.now() - 60_000);
+      utimesSync(path, earlier, earlier);
+      return path;
+    };
+
+    it('goes out only after the owner saw it and said yes', async () => {
+      await writeQuote();
+      await askForQuote();
+      // The file first, so the question is the last thing the owner got.
+      expect(textsTo(OWNER_PHONE)[0]).toBe('[file Quote.pdf]');
+      expect(textsTo(OWNER_PHONE)[1]).toContain('send a file to a customer');
+      expect(textsTo(OWNER_PHONE)[1]).toContain('quotes/ana.pdf');
+      expect(textsTo(CUSTOMER_PHONE)).toEqual(['I will send it soon.']);
+
+      script['support'] = [{ say: 'Here is your quote.' }];
+      await receive(OWNER_PHONE, 'sí');
+      await until(() => textsTo(CUSTOMER_PHONE).length === 3);
+      expect(textsTo(CUSTOMER_PHONE).slice(1)).toEqual([
+        'Here is your quote.',
+        '[file Quote.pdf]',
+      ]);
+    });
+
+    it('is not sent if it changed after the owner saw it', async () => {
+      const path = await writeQuote();
+      const code = await askForQuote();
+      const later = new Date(Date.now() + 60_000);
+      utimesSync(path, later, later);
+      script['support'] = [{ say: 'One moment.' }];
+      await receive(OWNER_PHONE, `yes ${code}`);
+      await until(() => textsTo(CUSTOMER_PHONE).includes('One moment.'));
+      expect(textsTo(CUSTOMER_PHONE)).not.toContain('[file Quote.pdf]');
+      expect(textsTo(OWNER_PHONE).at(-1)).toContain('the file was changed');
+      expect(JSON.stringify(lastPrompt())).toContain('changed after they saw');
+    });
+
+    it('bothers nobody about a file that isn’t there', async () => {
+      expect(await askForQuote()).toBeUndefined();
+      expect(sent.map((m) => m.to)).toEqual([chatOf(CUSTOMER_PHONE)]);
+      expect(JSON.stringify(lastPrompt())).toContain('File not found');
+    });
+
+    it('is sent without asking after "always", but only that file', async () => {
+      await writeQuote();
+      const code = await askForQuote();
+      script['support'] = [{ say: 'Here it is.' }];
+      await receive(OWNER_PHONE, `always ${code}`);
+      await until(() => textsTo(CUSTOMER_PHONE).includes('[file Quote.pdf]'));
+
+      script['support'] = [SHARE, { say: 'Again.' }];
+      await receive(CUSTOMER_PHONE, 'Once more?');
+      expect(textsTo(CUSTOMER_PHONE).slice(-2)).toEqual([
+        'Again.',
+        '[file Quote.pdf]',
+      ]);
+      await workspace.writeFile('support', 'quotes/bob.pdf', '%PDF-1.4');
+      script['support'] = [
+        { call: 'media_share', args: { path: 'quotes/bob.pdf' } },
+      ];
+      await receive(CUSTOMER_PHONE, 'And Bob’s?');
+      expect(await waiting()).toHaveLength(1);
+    });
+
+    it('goes straight to the owner when they ask for it', async () => {
+      await writeQuote();
+      script['support'] = [SHARE, { say: 'Here.' }];
+      expect(await receive(OWNER_PHONE, 'Send me the quote')).toBe('Here.');
+      expect(textsTo(OWNER_PHONE)).toEqual(['Here.', '[file Quote.pdf]']);
     });
   });
 

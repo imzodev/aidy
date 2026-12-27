@@ -17,6 +17,8 @@ import type {
   MessageAttachment,
   AttachmentKind,
 } from '@aidyagent/db';
+import type { DocumentText } from '@aidyagent/shared-types';
+import { extractDocumentText } from '../documents/extract-text.js';
 
 /** Max upload size (decoded bytes). */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -48,8 +50,9 @@ const ALLOWED_MIME_TYPES: Record<AttachmentKind, readonly string[]> = {
   // Browser-playable formats only — the UI promise is that shared media
   // can be viewed or played inline.
   video: ['video/mp4', 'video/webm', 'video/ogg'],
-  // Shown as a cover card with the first page; opens in the browser's viewer.
-  document: ['application/pdf'],
+  // A PDF shows as a cover card with its first page. Every text format (CSV,
+  // XML…) is stored as plain text, so a browser never runs one as a page.
+  document: ['application/pdf', 'text/plain'],
 };
 
 /**
@@ -102,6 +105,8 @@ for (const [mime, ext, ...aliases] of MEDIA_TYPES) {
   }
 }
 MIME_BY_EXT['webm'] = 'video/webm';
+// Only for storing uploads: sharing a text file in chat isn't supported.
+EXT_BY_MIME['text/plain'] = 'txt';
 
 /** Derive the attachment kind from a mime type, or null if unsupported. */
 export function kindForMimeType(mimeType: string): AttachmentKind | null {
@@ -122,6 +127,9 @@ export function mimeTypeForPath(filePath: string): string | null {
   if (!ext || ext === filePath.toLowerCase()) return null;
   return MIME_BY_EXT[ext] ?? null;
 }
+
+/** Documents whose text is kept in memory between a chat's messages. */
+const DOCUMENT_CACHE_MAX = 50;
 
 export class AttachmentError extends Error {
   constructor(
@@ -147,6 +155,7 @@ export type AttachmentServiceOptions = {
 export class AttachmentService {
   private readonly repo: MessageAttachmentsStore;
   private readonly baseDir: string;
+  private readonly documents = new Map<string, DocumentText | null>();
 
   constructor(options: AttachmentServiceOptions) {
     this.repo = options.repository;
@@ -165,6 +174,17 @@ export class AttachmentService {
     data: string;
     name?: string;
   }): Promise<MessageAttachment> {
+    const { data, ...file } = input;
+    return this.saveFile({ ...file, bytes: Buffer.from(data, 'base64') });
+  }
+
+  /** Same as {@link saveUpload}, for a file that isn't in base64. */
+  async saveFile(input: {
+    sessionId: string;
+    mimeType: string;
+    bytes: Uint8Array;
+    name?: string;
+  }): Promise<MessageAttachment> {
     const kind = kindForMimeType(input.mimeType);
     if (!kind) {
       throw new AttachmentError(
@@ -173,7 +193,7 @@ export class AttachmentService {
       );
     }
 
-    const buffer = Buffer.from(input.data, 'base64');
+    const buffer = input.bytes;
     if (buffer.length === 0) {
       throw new AttachmentError('Attachment is empty', 'WRITE_FAILED');
     }
@@ -292,6 +312,33 @@ export class AttachmentService {
         'READ_FAILED',
       );
     }
+  }
+
+  /**
+   * The text of a PDF or text file, or null if it can't be read. Kept for a
+   * while: every message of a chat sends its documents to the model again.
+   */
+  async readDocument(
+    attachment: MessageAttachment,
+  ): Promise<DocumentText | null> {
+    const known = this.documents.get(attachment.id);
+    if (known !== undefined) return known;
+    const { buffer, mimeType } = await this.readBytes(attachment);
+    const document = await extractDocumentText(buffer, mimeType);
+    const oldest = this.documents.keys().next();
+    if (this.documents.size >= DOCUMENT_CACHE_MAX && !oldest.done) {
+      this.documents.delete(oldest.value);
+    }
+    this.documents.set(attachment.id, document);
+    return document;
+  }
+
+  /** Bytes a chat stored since `since`. */
+  async bytesReceivedSince(sessionId: string, since: Date): Promise<number> {
+    const rows = await this.repo.listBySession(sessionId);
+    return rows
+      .filter((r) => r.source === 'user_upload' && r.createdAt >= since)
+      .reduce((total, r) => total + r.sizeBytes, 0);
   }
 
   /** Delete an attachment row and its stored bytes (uploads only). */

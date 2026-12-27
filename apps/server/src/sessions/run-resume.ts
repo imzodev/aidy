@@ -2,6 +2,7 @@ import type { SessionRunsStore } from '@aidyagent/db';
 import {
   planInterruptedRuns,
   RUN_RESUME_NOTE,
+  type ChannelReply,
   type RunResumeInfo,
 } from '@aidyagent/shared-types';
 import type { RunEventEmitter } from '../dispatch/events.js';
@@ -29,7 +30,10 @@ export async function recoverInterruptedRuns(deps: {
   sessionService: Pick<SessionMessageService, 'submitMessageStreaming'>;
   runEvents?: RunEventEmitter;
   /** Sends a reply to the chat channel a session came from. */
-  sendToConversation?: (sessionId: string, text: string) => Promise<boolean>;
+  sendToConversation?: (
+    sessionId: string,
+    reply: ChannelReply,
+  ) => Promise<boolean>;
   now?: number;
   delayMs?: number;
 }): Promise<() => void> {
@@ -112,8 +116,8 @@ async function continueRun(
   // A run that stopped to ask the person something already sent its card.
   if (result.suspended) return;
 
-  if (info.kind === 'channel' && deps.sendToConversation && result.text) {
-    await deps.sendToConversation(run.sessionId, result.text);
+  if (info.kind === 'channel' && deps.sendToConversation) {
+    await deps.sendToConversation(run.sessionId, result);
   }
   log.info('Continued interrupted run', {
     runId: run.id,

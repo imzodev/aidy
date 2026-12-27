@@ -9,6 +9,7 @@ import type {
   RunStarter,
   ToolApprovalScope,
 } from './tool-approval.js';
+import type { OutgoingChannelFile } from './channel-media.js';
 import type { PendingApprovalDto } from './tasks.js';
 
 /** How long a held tool call waits for an answer. */
@@ -52,6 +53,8 @@ export type HeldToolRequest = {
   askedBy?: string;
   /** The rule "always" would add; absent when it isn't offered. */
   allowRule?: string;
+  /** The file the call would send, which the owner gets to see first. */
+  file?: OutgoingChannelFile;
 };
 
 /** A workflow's approval step, which can be answered with the same words. */

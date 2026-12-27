@@ -2,6 +2,7 @@ import type { BuiltinTool } from '@aidyagent/runtime';
 import type { ChannelRegistry } from '../../channels';
 import { formatToolError, requireString } from '../shared.js';
 import { channelSendMeta } from '../catalog.js';
+import { resolveChatFile, type ChatFileDeps } from '../media/chat-file.js';
 
 /** Longest message sent in one call. */
 const MAX_TEXT_CHARS = 4000;
@@ -15,6 +16,7 @@ const MAX_TEXT_CHARS = 4000;
  */
 export function createChannelSendTool(
   getChannels: () => ChannelRegistry | undefined,
+  files: ChatFileDeps,
 ): BuiltinTool {
   return {
     name: channelSendMeta.name,
@@ -33,11 +35,16 @@ export function createChannelSendTool(
             '(e.g. "+52 155 1234 5678") or a chat id. Discord: a channel id.',
         },
         text: { type: 'string', description: 'The message.' },
+        file: {
+          type: 'string',
+          description:
+            'Optional file to send after the message: a path in the workspace (e.g. "quotes/ana.pdf"), or "attachment:<id>" for one received in this chat. Images, audio, video and PDF.',
+        },
       },
       required: ['channelId', 'to', 'text'],
     },
 
-    async execute(args, _ctx) {
+    async execute(args, ctx) {
       for (const field of ['channelId', 'to', 'text']) {
         const error = requireString(args[field], field);
         if (error) return { ok: false, error };
@@ -45,6 +52,10 @@ export function createChannelSendTool(
       const channelId = args['channelId'] as string;
       const to = args['to'] as string;
       const text = (args['text'] as string).slice(0, MAX_TEXT_CHARS);
+      if (args['file'] !== undefined) {
+        const error = requireString(args['file'], 'file');
+        if (error) return { ok: false, error };
+      }
 
       const registry = getChannels();
       const channel = registry?.get(channelId);
@@ -61,6 +72,14 @@ export function createChannelSendTool(
           error: `Channel "${channelId}" can't send messages on its own.`,
         };
       }
+      const found =
+        args['file'] === undefined
+          ? undefined
+          : await resolveChatFile(files, ctx, args['file'] as string);
+      if (found && !found.ok) return found;
+      if (found && !channel.sendFile) {
+        return { ok: false, error: `"${channelId}" can't send files.` };
+      }
       try {
         const sent = await channel.send(to, text);
         if (!sent) {
@@ -69,7 +88,16 @@ export function createChannelSendTool(
             error: `Couldn't send on "${channelId}": it's ${channel.getStatus()}, or "${to}" can't be reached.`,
           };
         }
-        return { ok: true, content: `Sent to ${to} on ${channelId}.` };
+        if (found && !(await channel.sendFile?.(to, found.file))) {
+          return {
+            ok: false,
+            error: `The message was sent to ${to}, but the file "${found.file.name}" couldn't be. Don't send the message again.`,
+          };
+        }
+        return {
+          ok: true,
+          content: `Sent to ${to} on ${channelId}${found ? `, with "${found.file.name}"` : ''}.`,
+        };
       } catch (err) {
         return formatToolError('Unexpected error sending message', err);
       }

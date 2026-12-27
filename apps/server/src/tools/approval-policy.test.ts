@@ -42,6 +42,46 @@ describe('classifyToolCall', () => {
   });
 });
 
+describe('sending files', () => {
+  const share = (path: string) => ({ path });
+
+  it('asks when a customer is behind it', () => {
+    expect(classifyToolCall('media_share', undefined, 'customer_chat')).toEqual(
+      { mode: 'ask', scope: 'call' },
+    );
+    for (const driver of ['web', 'owner_chat', 'automation'] as const) {
+      expect(classifyToolCall('media_share', undefined, driver).mode).toBe(
+        'allow',
+      );
+    }
+  });
+
+  it('allows one file for good, never a folder', () => {
+    const rule = suggestAllowRule('media_share', share('./menu\\lunch.pdf'));
+    expect(rule).toBe('media_share(menu/lunch.pdf)');
+    const allows = (path: string, rules = [rule ?? '']) =>
+      matchesAllowRule(rules, 'media_share', share(path));
+    expect(allows('menu/lunch.pdf')).toBe(true);
+    expect(allows('menu/dinner.pdf')).toBe(false);
+    expect(allows('menu/lunch.pdf', ['media_share(menu/*)'])).toBe(false);
+    for (const path of ['../other/a.pdf', 'attachment:abc', '']) {
+      expect(suggestAllowRule('media_share', share(path))).toBeUndefined();
+      expect(allows(path, ['media_share'])).toBe(false);
+    }
+  });
+
+  it('asks about every file in a channel message', () => {
+    const text = { channelId: 'wa', to: '1', text: 'hi' };
+    const file = { ...text, file: 'a.pdf' };
+    expect(suggestAllowRule('channel_send', text)).toBe('channel_send');
+    expect(suggestAllowRule('channel_send', file)).toBeUndefined();
+    expect(matchesAllowRule(['channel_send'], 'channel_send', text)).toBe(true);
+    expect(matchesAllowRule(['channel_send'], 'channel_send', file)).toBe(
+      false,
+    );
+  });
+});
+
 describe('ApprovalGrants', () => {
   it('approves a call once, for the same arguments only', () => {
     const g = new ApprovalGrants();

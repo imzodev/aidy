@@ -18,6 +18,7 @@ Aidy can reach out to you, not just answer. Tell it once who you are and where t
 - **Timezone** — schedules ("every day at 9:00"), reminders and what agents think "now" is all use it. Until it's set, everything is in UTC, which is how schedules always behaved. Every agent's instructions include the current date, time and timezone.
 - **Quiet hours** — messages to you are held until they end (an agent can mark something urgent to send it anyway). Held messages are kept in memory, so a restart during quiet hours drops them. Approval questions are the exception: they are still sent afterwards.
 - **Tell me when a workflow needs my approval or fails** — on by default. You can approve or reject [by replying](#approving-from-whatsapp). With it on, the approval message goes to you, not to the customer chat that started a [message-triggered workflow](./tasks.md#triggers-starting-a-workflow-by-itself).
+- **Voice notes** — which provider [turns voice notes into text](./channels.md#voice-notes).
 
 ## Approving from WhatsApp
 
@@ -37,6 +38,7 @@ Reply "yes 101" to allow it once or "no 101" to refuse.
 - **Answers** are "yes", "sí", "ok", "no", "always" or "siempre" with the number, and nothing else. After "no 101" you can add a reason, which the agent gets. Any other message goes to the agent as usual.
 - **The number can be left out** only if one request is waiting and the question was the last thing Aidy sent you.
 - **What runs is exactly what you were shown**, once. Meanwhile the customer is told that you will confirm, and gets the outcome after you answer. If the action fails, you get a message.
+- **Files** — when an agent wants to send a file to a customer, you get the file and then the question. "Always" covers only that file, not its folder. If the file changes before you answer, it isn't sent and the agent has to ask again.
 - **Requests wait 24 hours**, also through a restart, with at most 5 per conversation. After that they are closed and the action doesn't run.
 - **Only you can answer**: from your own number, in your direct chat with Aidy. An answer from a customer or in a group doesn't count. You don't need to be on the channel's allowlist.
 - **If your number isn't set** or your channel is disconnected, the action is refused.

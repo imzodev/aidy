@@ -31,7 +31,7 @@ describe('media tools', () => {
 
   describe('createMediaTools', () => {
     it('returns the media_share tool', () => {
-      const tools = createMediaTools(workspace);
+      const tools = createMediaTools({ workspace });
       expect(tools.map((t) => t.name)).toEqual(['media_share']);
     });
   });

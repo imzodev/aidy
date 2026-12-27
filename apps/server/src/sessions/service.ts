@@ -21,6 +21,7 @@ import type { BuiltinTool } from '@aidyagent/runtime';
 import {
   allowRuleListFor,
   checkRunBudget,
+  DOCUMENTS_TEXT_MAX_CHARS,
   parseFallbackModel,
   parseToolApprovalResponse,
   MAX_AUTO_CHECK_ROUNDS,
@@ -32,10 +33,13 @@ import {
   resolveToolApproval,
   runBudgetNotice,
   type AgentToolApproval,
+  type ChatFileResult,
   type HeldCallAnswer,
   type HeldToolCall,
   type HeldToolRequest,
   type HoldResult,
+  type MessageMediaNotes,
+  type OutgoingChannelFile,
   type RunBudgetExceeded,
   type RunDriver,
   type RunStarter,
@@ -56,6 +60,8 @@ import {
 } from '../tools/approval-policy.js';
 import { describeCallArgs } from '../tools/connector-policy.js';
 import type { MediaShareResult } from '../tools/media/share';
+import { resolveChatFile } from '../tools/media/chat-file.js';
+import { describeDocument } from '../documents/describe.js';
 import type { AttachmentService } from '../attachments/service';
 import type {
   ToolDefinition,
@@ -1389,8 +1395,14 @@ export class SessionMessageService {
     modelId?: string;
     resumable?: RunResumeKind;
     driver?: RunDriver;
+    attachmentIds?: string[];
+    mediaNotes?: MessageMediaNotes;
   }): Promise<
-    | { ok: true; assistantMessage: { content: string } }
+    | {
+        ok: true;
+        assistantMessage: { content: string };
+        files: OutgoingChannelFile[];
+      }
     | { ok: false; error: { code: string; message: string } }
   > {
     const streamingInput: SubmitMessageStreamingInput = {
@@ -1408,6 +1420,10 @@ export class SessionMessageService {
     if (params.resumable !== undefined)
       streamingInput.resumable = params.resumable;
     if (params.driver !== undefined) streamingInput.driver = params.driver;
+    if (params.attachmentIds !== undefined)
+      streamingInput.attachmentIds = params.attachmentIds;
+    if (params.mediaNotes !== undefined)
+      streamingInput.mediaNotes = params.mediaNotes;
 
     const result = await this.submitMessageStreaming(streamingInput);
 
@@ -1416,7 +1432,11 @@ export class SessionMessageService {
       const content =
         (result as { ok: true; assistantMessage: { content: string } })
           .assistantMessage?.content ?? '';
-      return { ok: true, assistantMessage: { content } };
+      return {
+        ok: true,
+        assistantMessage: { content },
+        files: result.sharedFiles ?? [],
+      };
     } else {
       const err = (
         result as { ok: false; error: { code: string; message: string } }
@@ -1583,6 +1603,34 @@ export class SessionMessageService {
     }
   }
 
+  /**
+   * The text of the conversation's documents, by attachment id. The newest get
+   * the room first; a document that doesn't fit is only named.
+   */
+  private async readDocuments(
+    history: readonly (SessionMessageRecord | SessionMessage)[],
+  ): Promise<Map<string, string>> {
+    const texts = new Map<string, string>();
+    if (!this.attachments) return texts;
+    let room = DOCUMENTS_TEXT_MAX_CHARS;
+    for (const message of [...history].reverse()) {
+      const { attachments } = message as {
+        attachments?: DbMessageAttachment[];
+      };
+      if (message.role !== 'user' || !attachments) continue;
+      for (const attachment of attachments) {
+        if (attachment.kind !== 'document') continue;
+        const document = await this.attachments
+          .readDocument(attachment)
+          .catch(() => null);
+        const described = describeDocument(attachment, document, room);
+        room -= described.used;
+        texts.set(attachment.id, described.text);
+      }
+    }
+    return texts;
+  }
+
   /** Lets approved page interaction run in this session for a few minutes. */
   openBrowserWindow(sessionId: string, startedBy: RunStarter): void {
     this.approvalGrants.openBrowserWindow(approvalKey(sessionId, startedBy));
@@ -1643,10 +1691,14 @@ export class SessionMessageService {
       sessionId: input.sessionId,
       role: input.role,
       content: input.content,
-      ...(input.origin !== undefined && {
-        metadata: { origin: input.origin },
+      ...((input.origin !== undefined || input.mediaNotes !== undefined) && {
+        metadata: {
+          ...(input.origin !== undefined && { origin: input.origin }),
+          ...(input.mediaNotes !== undefined && { media: input.mediaNotes }),
+        },
       }),
     });
+    const sharedFiles: OutgoingChannelFile[] = [];
 
     // A genuine user message may answer an approval card. The model cannot
     // write user messages, so this is the only way a grant gets approved.
@@ -1894,6 +1946,7 @@ export class SessionMessageService {
       SessionMessageRecord | SessionMessage
     >(allRows);
     const historyMessages: Message[] = [];
+    const documentTexts = await this.readDocuments(history);
     for (const m of history) {
       const msgRole = (m as { role: string }).role;
       const msgContent = (m as { content: string }).content;
@@ -1936,10 +1989,23 @@ export class SessionMessageService {
       // User messages may carry attachments (linked above / in prior turns).
       const msgAttachments = (m as { attachments?: DbMessageAttachment[] })
         .attachments;
-      if (msgRole === 'user' && msgAttachments?.length && this.attachments) {
+      const mediaNotes = msgMetadata?.['media'] as
+        | MessageMediaNotes
+        | undefined;
+      if (
+        msgRole === 'user' &&
+        (mediaNotes || msgAttachments?.length) &&
+        this.attachments
+      ) {
         const inline: RuntimeMessageAttachment[] = [];
-        const degradedNotes: string[] = [];
-        for (const att of msgAttachments) {
+        const degradedNotes: string[] = [...(mediaNotes?.notes ?? [])];
+        for (const att of msgAttachments ?? []) {
+          if (mediaNotes?.covered.includes(att.id)) continue;
+          const documentText = documentTexts.get(att.id);
+          if (documentText !== undefined) {
+            degradedNotes.push(documentText);
+            continue;
+          }
           // Video (and any future non-vision/audio kind) never inlines into
           // provider requests — degrade to a file-path note so the model
           // knows the file exists and can reach it with tools.
@@ -3269,6 +3335,11 @@ export class SessionMessageService {
                 !this.isEphemeral(input.sessionId)
               ) {
                 const shared = mediaShareFromTool;
+                sharedFiles.push({
+                  path: shared.absolutePath,
+                  mimeType: shared.mimeType,
+                  name: shared.name,
+                });
                 await this.attachments
                   .registerToolOutput({
                     sessionId: input.sessionId,
@@ -3610,7 +3681,13 @@ export class SessionMessageService {
         'Agentic run context summary',
       );
 
-      return { ok: true, userMessage, assistantMessage, run: updatedRun! };
+      return {
+        ok: true,
+        userMessage,
+        assistantMessage,
+        run: updatedRun!,
+        ...(sharedFiles.length > 0 && { sharedFiles }),
+      };
     } catch (error) {
       // A user "Stop agent" aborts the provider fetch, which surfaces here as
       // an AbortError. Treat that as a cancellation, not a failure (issue #376).
@@ -3871,6 +3948,10 @@ export class SessionMessageService {
     const refuse = (error: string): BuiltinTool =>
       standIn(async () => ({ ok: false as const, error }));
     if (isOwnerOnlyCall(call.name, driver)) return refuse(OWNER_ONLY_REFUSAL);
+    // A helper's own chat is on no channel, so nothing it shares is sent.
+    if (call.name === 'media_share' && startedBy.sessionId !== sessionId) {
+      return undefined;
+    }
 
     const policy = classifyToolCall(
       call.name,
@@ -3964,6 +4045,10 @@ export class SessionMessageService {
     }
 
     return standIn(async () => {
+      // Before asking, so the owner isn't bothered about a file that isn't
+      // there, and gets to see the one that is.
+      const found = await this.fileToSend(call, { agentId, sessionId });
+      if (found && !found.ok) return found;
       const held = await this.askOwner({
         kind: 'tool',
         sessionId,
@@ -3974,6 +4059,7 @@ export class SessionMessageService {
         title: describeCallTitle(call.name),
         details: describeCallArgs(gateArgs),
         ...(allowRule !== undefined && { allowRule }),
+        ...(found && { file: found.file }),
       });
       if (!held.ok) {
         audit('blocked');
@@ -3992,6 +4078,27 @@ export class SessionMessageService {
       };
       return answer;
     });
+  }
+
+  /** The file a held call would send, if it sends one. */
+  private async fileToSend(
+    call: { name: string; arguments: Record<string, unknown> },
+    ctx: { agentId: string; sessionId: string },
+  ): Promise<ChatFileResult | undefined> {
+    const ref =
+      call.name === 'media_share'
+        ? call.arguments['path']
+        : call.name === 'channel_send'
+          ? call.arguments['file']
+          : undefined;
+    if (typeof ref !== 'string' || !this.workspace) return undefined;
+    const name = call.arguments['name'];
+    return resolveChatFile(
+      { workspace: this.workspace, getAttachments: () => this.attachments },
+      ctx,
+      ref,
+      typeof name === 'string' ? name : undefined,
+    );
   }
 
   private async askOwner(

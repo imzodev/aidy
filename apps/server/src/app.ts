@@ -111,11 +111,13 @@ import {
   createPulseRunnableAdapter,
 } from './scheduler';
 import { createAppConfigService } from './config/service';
+import { TranscriptionService } from './transcription/service.js';
 import { websocketGatewayPlugin, type WebSocketGateway } from './websocket';
 import {
   GITHUB_TOKEN_SECRET,
   APPROVALS_UPDATED_EVENT,
   WORKFLOW_UPDATED_EVENT,
+  type AudioClip,
   type WorkflowUpdatedPayload,
 } from '@aidyagent/shared-types';
 import { BootstrapAdminManager } from './bootstrap-admin';
@@ -509,6 +511,7 @@ export async function buildApp() {
     getTaskService: () => taskService,
     getWorkflowTriggerService: () => workflowTriggerService,
     getChannels: () => channelRegistry,
+    getAttachments: () => attachmentService,
     getPlanningService: () => planningService,
     // The schedule service is constructed later (when dbAdapter +
     // RECURRING_TASKS_ENABLED are both available), so this getter
@@ -628,6 +631,45 @@ export async function buildApp() {
     setScheduleTimezone(config.defaults.timezone),
   );
 
+  const transcription = new TranscriptionService({
+    getConfig: () => configService.getConfig().transcription,
+    listProviders: () =>
+      configService.getConfig().providers.filter((p) => p.enabled),
+    getEndpoint: (providerId) => configService.getProviderEndpoint(providerId),
+    askModel: async ({ providerId, model, prompt, audio }) => {
+      const modelId =
+        model ??
+        providerServices.registry.getEntry(providerId)?.defaultModel ??
+        configService
+          .getConfig()
+          .providers.find((p) => p.id === providerId)
+          ?.models.find((m) => m.enabled !== false)?.id;
+      if (!modelId) throw new Error('The provider has no model');
+      const result = await providerServices.invocation.invoke(
+        {
+          model: modelId,
+          messages: [
+            {
+              role: 'user',
+              content: prompt,
+              attachments: [
+                {
+                  kind: 'audio',
+                  mimeType: audio.mimeType,
+                  data: Buffer.from(audio.bytes).toString('base64'),
+                },
+              ],
+            },
+          ],
+        },
+        { providerId, modelId },
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value.content;
+    },
+    logger: createLogger('Transcription'),
+  });
+
   // Create and wire channel registry
   const channelDeps = {
     sessionService,
@@ -635,6 +677,13 @@ export async function buildApp() {
     logger: pinoLog,
     getWorkflowTriggers: () => workflowTriggerService,
     getApprovals: () => channelApprovals,
+    // Received files are kept with the chat, which takes the database.
+    ...(attachmentService && {
+      mediaServices: {
+        attachments: attachmentService,
+        transcribe: (clip: AudioClip) => transcription.transcribe(clip),
+      },
+    }),
     beforeSend: async (channelId: string, target: string, text: string) =>
       (await approvalService?.checkOutgoing(channelId, target, text)) ?? text,
     onSent: (channelId: string, target: string, text: string) =>
@@ -667,6 +716,8 @@ export async function buildApp() {
     jobsRepo: dbAdapter?.repositories.jobs,
     sendToChannel: async (channelId, target, text) =>
       (await channelRegistry.get(channelId)?.send?.(target, text)) ?? false,
+    sendFileToChannel: async (channelId, target, file) =>
+      (await channelRegistry.get(channelId)?.sendFile?.(target, file)) ?? false,
     getBriefingFacts: () => briefingFacts(),
     ...(dbAdapter
       ? {
@@ -1506,8 +1557,8 @@ export async function buildApp() {
           runsRepo,
           sessionService: resumeService,
           runEvents,
-          sendToConversation: (sessionId, text) =>
-            assistant.sendToConversation(sessionId, text),
+          sendToConversation: (sessionId, reply) =>
+            assistant.sendToConversation(sessionId, reply),
         }).catch((err: unknown) => {
           log.error('Startup interrupted-run recovery failed', err);
           return undefined;

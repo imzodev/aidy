@@ -1,10 +1,15 @@
 /**
  * Assistant settings: who Aidy works for, where to reach them
  * (WhatsApp etc.), their timezone and quiet hours, whether workflows tell
- * them about approvals and failures, the daily briefing, and whether Aidy
- * learns about them from their conversations.
+ * them about approvals and failures, the daily briefing, what turns voice
+ * notes into text, and whether Aidy learns about them from their
+ * conversations.
  */
 
+import {
+  transcriptionProviders,
+  type TranscriptionConfig,
+} from '@aidyagent/shared-types';
 import { createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import {
   forgetLearnedMemories,
@@ -19,7 +24,11 @@ import type { OwnerConfig } from '../../../lib/types';
 
 interface AssistantTabProps {
   config: () => AppConfig | undefined;
-  onChange: (patch: { owner?: OwnerConfig; timezone?: string }) => void;
+  onChange: (patch: {
+    owner?: OwnerConfig;
+    timezone?: string;
+    transcription?: TranscriptionConfig;
+  }) => void;
   /** Unsaved edits: "Send it now" uses the saved briefing. */
   hasChanges: boolean;
 }
@@ -64,6 +73,16 @@ export function AssistantTab(props: AssistantTabProps) {
   const [confirmForget, setConfirmForget] = createSignal(false);
   const [forgetting, setForgetting] = createSignal(false);
   const [forgetResult, setForgetResult] = createSignal<string | null>(null);
+
+  const listeners = createMemo(() =>
+    transcriptionProviders(
+      (props.config()?.providers ?? []).filter((p) => p.enabled),
+    ),
+  );
+  const listener = () => props.config()?.transcription?.provider ?? 'auto';
+  /** Set in the JSON config, such as a server of one's own. */
+  const otherListener = () =>
+    !['auto', 'off', ...listeners().map((p) => p.id)].includes(listener());
 
   const update = (patch: Partial<OwnerConfig>) =>
     props.onChange({ owner: { ...owner(), ...patch } });
@@ -356,6 +375,45 @@ export function AssistantTab(props: AssistantTabProps) {
         >
           <p class="text-xs text-amber-700 dark:text-amber-300">
             Set where to reach you above, or the briefing has nowhere to go.
+          </p>
+        </Show>
+      </Section>
+
+      <Section
+        title="Voice notes"
+        description="Turns voice notes from WhatsApp and Discord into text, so agents can answer them. The recording is sent to the provider, which may charge for it."
+      >
+        <label class="block">
+          <span class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Turned into text by
+          </span>
+          <select
+            class={fieldClass}
+            value={listener()}
+            onChange={(e) =>
+              props.onChange({
+                transcription: { provider: e.currentTarget.value },
+              })
+            }
+          >
+            <option value="auto">
+              Automatic
+              {listeners()[0] ? ` (${listeners()[0]?.name})` : ''}
+            </option>
+            <For each={listeners()}>
+              {(p) => <option value={p.id}>{p.name}</option>}
+            </For>
+            <Show when={otherListener()}>
+              <option value={listener()}>{listener()}</option>
+            </Show>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <Show when={listener() === 'auto' && listeners().length === 0}>
+          <p class="text-xs text-amber-700 dark:text-amber-300">
+            None of your providers can do this, so people who send a voice note
+            are asked to write instead. Connect OpenAI, Groq, OpenRouter or
+            Gemini under Providers.
           </p>
         </Show>
       </Section>

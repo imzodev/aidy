@@ -11,14 +11,15 @@ Aidy's configuration lives in one file — `aidy.json`, under your `AIDY_HOME` d
 
 ## Settings tabs
 
-| Tab           | What it configures                                                                       |
-| ------------- | ---------------------------------------------------------------------------------------- |
-| **Defaults**  | The default provider, model, and agent used when none is specified                       |
-| **Providers** | Connected LLM providers — see [Providers](./providers.md)                                |
-| **Agents**    | Agent profiles — system prompt, model, tools, skills, MCP servers, workspace permissions |
-| **Execution** | Subtask retry and dependency-context limits — see below                                  |
-| **About**     | Version info and update checks                                                           |
-| **Raw JSON**  | Direct view/edit of the full config file                                                 |
+| Tab           | What it configures                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| **Defaults**  | The default provider, model, and agent used when none is specified                                  |
+| **Providers** | Connected LLM providers — see [Providers](./providers.md)                                           |
+| **Agents**    | Agent profiles — system prompt, model, tools, skills, MCP servers, workspace permissions            |
+| **Execution** | Subtask retry and dependency-context limits — see below                                             |
+| **Assistant** | Who you are, how to reach you, quiet hours, briefing, voice notes — see [Assistant](./assistant.md) |
+| **About**     | Version info and update checks                                                                      |
+| **Raw JSON**  | Direct view/edit of the full config file                                                            |
 
 ## Execution tuning
 

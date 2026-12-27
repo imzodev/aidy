@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ALLOW_RULE_MAX_LENGTH,
+  ATTACHMENT_REF_PREFIX,
   BROWSER_APPROVAL_WINDOW_MS,
   CHECKS_APPROVAL_WINDOW_MS,
   TOOL_APPROVAL_TTL_MS,
@@ -38,6 +39,12 @@ const NATIVE_ASK = new Set([
  */
 const CUSTOMER_ASK =
   /^(tasks|task_schedules|pulses|workflow|addon|skill|agents?)_(\w+_)?(create|update|delete|execute|trigger|resume|pause|run|graph|template|appearance)$/;
+
+/**
+ * On a channel, sharing a file sends it. A customer could name any file of the
+ * workspace, so the owner is asked.
+ */
+const MEDIA_SHARE = 'media_share';
 
 /** Reports the person's decision; a customer or an automation has none. */
 const OWNER_ONLY = new Set(['workflow_approval_resolve']);
@@ -83,7 +90,10 @@ export function classifyToolCall(
   driver: RunDriver = 'web',
 ): ToolApprovalClass {
   if (NATIVE_ASK.has(toolName)) return { mode: 'ask', scope: 'call' };
-  if (driver === 'customer_chat' && CUSTOMER_ASK.test(toolName)) {
+  if (
+    driver === 'customer_chat' &&
+    (CUSTOMER_ASK.test(toolName) || toolName === MEDIA_SHARE)
+  ) {
     return { mode: 'ask', scope: 'call' };
   }
   // Linters and test runners execute the repo's own code.
@@ -205,6 +215,9 @@ export function suggestAllowRule(
   if (CUSTOMER_ASK.test(toolName)) {
     return toolName.endsWith('_delete') ? undefined : toolName;
   }
+  if (toolName === MEDIA_SHARE) return shareRule(args);
+  // "Always" is about messages; which file goes out is decided each time.
+  if (sendsFile(toolName, args)) return undefined;
   const policy = classifyToolCall(toolName);
   if (policy.mode === 'allow') return undefined;
   if (toolName === 'exec_run') {
@@ -222,6 +235,28 @@ export function suggestAllowRule(
   }
   // Per-call browser tools run arbitrary code: never allowed for good.
   return NATIVE_ASK.has(toolName) ? toolName : undefined;
+}
+
+/** A channel message that also sends a file. */
+const sendsFile = (toolName: string, args: Record<string, unknown>): boolean =>
+  toolName === 'channel_send' && args['file'] !== undefined;
+
+/**
+ * Covers one file and never a folder: with `quotes/*`, a customer could ask for
+ * someone else's quote.
+ */
+function shareRule(args: Record<string, unknown>): string | undefined {
+  const path = args['path'];
+  if (typeof path !== 'string' || path.startsWith(ATTACHMENT_REF_PREFIX)) {
+    return undefined;
+  }
+  const parts = path
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((part) => part !== '' && part !== '.');
+  if (parts.length === 0 || parts.includes('..')) return undefined;
+  const rule = `${MEDIA_SHARE}(${parts.join('/')})`;
+  return rule.length <= ALLOW_RULE_MAX_LENGTH ? rule : undefined;
 }
 
 function matchesExecRule(rule: string, command: string): boolean {
@@ -246,6 +281,11 @@ export function matchesAllowRule(
     return (
       command !== undefined && rules.some((r) => matchesExecRule(r, command))
     );
+  }
+  if (sendsFile(toolName, args)) return false;
+  if (toolName === MEDIA_SHARE) {
+    const rule = shareRule(args);
+    return rule !== undefined && rules.includes(rule);
   }
   const bare = bareToolName(toolName);
   if (BROWSER_PER_CALL.has(bare)) return false;
@@ -308,7 +348,8 @@ export function describeToolCall(
     return `Push the current branch of ${str('repo') ?? 'the workspace repository'} to its remote`;
   }
   if (toolName === 'channel_send') {
-    return `Send a message through a channel: ${clipCounted(str('text') ?? str('message') ?? stableArgsKey(args), 1_000)}`;
+    const file = str('file');
+    return `Send a message through a channel${file ? `, with the file ${clip(file, 200)}` : ''}: ${clipCounted(str('text') ?? str('message') ?? stableArgsKey(args), 1_000)}`;
   }
   if (isConnectorTool(toolName)) return describeConnectorCall(toolName);
   const bare = bareToolName(toolName);
@@ -322,6 +363,7 @@ const NATIVE_TITLES: Record<string, string> = {
   workspace_delete: 'Delete from the workspace',
   git_push: 'Push to a git remote',
   channel_send: 'Send a message through a channel',
+  media_share: 'Send a file to a customer',
 };
 
 /**

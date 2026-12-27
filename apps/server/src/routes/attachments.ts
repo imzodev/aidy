@@ -137,7 +137,10 @@ export const attachmentRoutes: FastifyPluginAsync<
     try {
       const { buffer, mimeType } =
         await attachmentService.readBytes(attachment);
-      reply.header('Content-Type', mimeType);
+      reply.header(
+        'Content-Type',
+        mimeType === 'text/plain' ? 'text/plain; charset=utf-8' : mimeType,
+      );
       reply.header('Content-Length', buffer.length);
       reply.header('Cache-Control', 'private, max-age=3600');
       return reply.send(buffer);

@@ -4,18 +4,22 @@ import {
   buildChannelSessionKey,
   clearSessionMapForTesting,
 } from './message-handler.js';
+import type { OutgoingChannelFile } from '@aidyagent/shared-types';
 import type { SessionRecord } from '../types.js';
 
 const mockSessionService = {
   listSessions: vi.fn<() => Promise<SessionRecord[]>>(),
   createSession: vi.fn<() => Promise<SessionRecord>>(),
-  submitMessageNonStreaming:
-    vi.fn<
-      () => Promise<
-        | { ok: true; assistantMessage: { content: string } }
-        | { ok: false; error: { code: string; message: string } }
-      >
-    >(),
+  submitMessageNonStreaming: vi.fn<
+    () => Promise<
+      | {
+          ok: true;
+          assistantMessage: { content: string };
+          files: OutgoingChannelFile[];
+        }
+      | { ok: false; error: { code: string; message: string } }
+    >
+  >(),
 };
 
 const mockLogger = {
@@ -47,6 +51,7 @@ beforeEach(() => {
   });
   mockSessionService.submitMessageNonStreaming.mockResolvedValue({
     ok: true,
+    files: [],
     assistantMessage: { content: 'Hello human!' },
   });
 });
@@ -65,7 +70,7 @@ describe('buildChannelSessionKey', () => {
 describe('handleInboundChannelMessage', () => {
   it('returns the agent reply and uses a type-prefixed session title', async () => {
     const reply = await handleInboundChannelMessage(baseParams);
-    expect(reply).toBe('Hello human!');
+    expect(reply?.text).toBe('Hello human!');
     expect(mockSessionService.createSession).toHaveBeenCalledWith(
       'discord:server:user-1',
     );
@@ -74,13 +79,13 @@ describe('handleInboundChannelMessage', () => {
   it('allows everyone when allowlist is empty/undefined', async () => {
     expect(
       await handleInboundChannelMessage({ ...baseParams, allowlist: [] }),
-    ).toBe('Hello human!');
+    ).toEqual({ text: 'Hello human!', files: [] });
     expect(
       await handleInboundChannelMessage({
         ...baseParams,
         allowlist: undefined,
       }),
-    ).toBe('Hello human!');
+    ).toEqual({ text: 'Hello human!', files: [] });
   });
 
   it('rejects when a non-empty allowlist excludes every candidate id', async () => {
@@ -98,7 +103,7 @@ describe('handleInboundChannelMessage', () => {
       candidateIds: ['alias', 'user-1'],
       allowlist: ['user-1'],
     });
-    expect(reply).toBe('Hello human!');
+    expect(reply?.text).toBe('Hello human!');
   });
 
   it('returns null and logs when the agent invocation fails', async () => {
@@ -115,6 +120,7 @@ describe('handleInboundChannelMessage', () => {
     beforeEach(() => {
       mockSessionService.submitMessageNonStreaming.mockResolvedValue({
         ok: true,
+        files: [],
         assistantMessage: {
           content: '<think>let me reason about this...</think>Final answer.',
         },
@@ -123,7 +129,7 @@ describe('handleInboundChannelMessage', () => {
 
     it('strips <think> blocks by default (stripThinking omitted)', async () => {
       const reply = await handleInboundChannelMessage(baseParams);
-      expect(reply).toBe('Final answer.');
+      expect(reply?.text).toBe('Final answer.');
     });
 
     it('strips <think> blocks when stripThinking is explicitly true', async () => {
@@ -131,7 +137,7 @@ describe('handleInboundChannelMessage', () => {
         ...baseParams,
         stripThinking: true,
       });
-      expect(reply).toBe('Final answer.');
+      expect(reply?.text).toBe('Final answer.');
     });
 
     it('leaves the raw reply untouched when stripThinking is false', async () => {
@@ -139,7 +145,7 @@ describe('handleInboundChannelMessage', () => {
         ...baseParams,
         stripThinking: false,
       });
-      expect(reply).toBe(
+      expect(reply?.text).toBe(
         '<think>let me reason about this...</think>Final answer.',
       );
     });
@@ -147,32 +153,35 @@ describe('handleInboundChannelMessage', () => {
     it('is a no-op when the reply has no thinking block', async () => {
       mockSessionService.submitMessageNonStreaming.mockResolvedValue({
         ok: true,
+        files: [],
         assistantMessage: { content: 'Plain reply, nothing to strip.' },
       });
       const reply = await handleInboundChannelMessage(baseParams);
-      expect(reply).toBe('Plain reply, nothing to strip.');
+      expect(reply?.text).toBe('Plain reply, nothing to strip.');
     });
 
     it('strips a truncated <think> block with no closing tag', async () => {
       mockSessionService.submitMessageNonStreaming.mockResolvedValue({
         ok: true,
+        files: [],
         assistantMessage: {
           content: '<think>reasoning cut off by a max-tokens limit...',
         },
       });
       const reply = await handleInboundChannelMessage(baseParams);
-      expect(reply).toBe('');
+      expect(reply?.text).toBe('');
     });
 
     it('logs a warning and returns empty when the reply is entirely a think block', async () => {
       mockSessionService.submitMessageNonStreaming.mockResolvedValue({
         ok: true,
+        files: [],
         assistantMessage: {
           content: '<think>only reasoning, no visible answer</think>',
         },
       });
       const reply = await handleInboundChannelMessage(baseParams);
-      expect(reply).toBe('');
+      expect(reply?.text).toBe('');
       expect(mockLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ channelType: 'discord' }),
         expect.stringContaining('nothing to send'),
@@ -193,7 +202,7 @@ describe('workflow triggers', () => {
       workflowTriggers,
       replyTarget: 'chat-9',
     });
-    expect(reply).toBe('On it — running "Quotes".');
+    expect(reply?.text).toBe('On it — running "Quotes".');
     expect(workflowTriggers.handleChannelMessage).toHaveBeenCalledWith({
       channelId: 'server',
       senderIds: ['user-1', 'alt-1'],
@@ -211,7 +220,7 @@ describe('workflow triggers', () => {
         workflowTriggers: none,
         replyTarget: 'chat-9',
       }),
-    ).toBe('Hello human!');
+    ).toEqual({ text: 'Hello human!', files: [] });
 
     const broken = {
       handleChannelMessage: vi.fn(async () => {
@@ -224,7 +233,7 @@ describe('workflow triggers', () => {
         workflowTriggers: broken,
         replyTarget: 'chat-9',
       }),
-    ).toBe('Hello human!');
+    ).toEqual({ text: 'Hello human!', files: [] });
   });
 
   it('does not check triggers for a sender the allowlist rejects', async () => {

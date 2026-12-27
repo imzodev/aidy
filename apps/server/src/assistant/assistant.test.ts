@@ -107,6 +107,10 @@ describe('assistant', { timeout: 20000 }, () => {
         sent.push({ channelId, target, text });
         return true;
       },
+      sendFileToChannel: async (channelId, target, file) => {
+        sent.push({ channelId, target, text: `[file ${file.name}]` });
+        return true;
+      },
       getBriefingFacts: async () => ['Waiting for approval: "Send quote".'],
       logger: createLogger('test'),
       now: () => now,
@@ -199,6 +203,35 @@ describe('assistant', { timeout: 20000 }, () => {
       expect(sent[1]).toMatchObject({ channelId: 'wa', target: OWNER.contact });
     });
 
+    it('sends a file first, also after quiet hours', async () => {
+      const file = { path: '/w/r.jpg', mimeType: 'image/jpeg', name: 'r.jpg' };
+      await assistant.notifyOwner('Ana paid', { file });
+      expect(sent.map((s) => s.text)).toEqual(['[file r.jpg]', 'Ana paid']);
+
+      owner = { ...OWNER, quietHours: { from: '22:00', to: '07:00' } };
+      now = new Date('2026-10-26T05:30:00Z'); // 23:30 local
+      await assistant.notifyOwner('Bob paid', { file });
+      expect(sent).toHaveLength(2);
+      now = new Date('2026-10-26T13:30:00Z'); // 07:30 local
+      await assistant.flushHeld();
+      expect(sent.slice(2).map((s) => s.text)).toEqual([
+        '[file r.jpg]',
+        'Bob paid',
+      ]);
+    });
+
+    it('sends a reply with its files to the chat it belongs to', async () => {
+      const session = await whatsappSession();
+      const file = { path: '/w/q.pdf', mimeType: 'application/pdf', name: 'q' };
+      expect(
+        await assistant.sendToConversation(session.id, {
+          text: 'Your quote',
+          files: [file],
+        }),
+      ).toBe(true);
+      expect(sent.map((s) => s.text)).toEqual(['Your quote', '[file q]']);
+    });
+
     it('explains when the owner is not set up', async () => {
       owner = undefined;
       const result = await assistant.notifyOwner('hi');
@@ -262,6 +295,13 @@ describe('assistant', { timeout: 20000 }, () => {
           getAssistant: () => assistant,
           getPulseService: () => pulses,
           getTimezone: () => TZ,
+          files: {
+            workspace: {
+              validatePath: () => {
+                throw new Error('no workspace in this test');
+              },
+            },
+          },
         }).map((t) => [t.name, t]),
       );
 

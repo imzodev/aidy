@@ -170,7 +170,8 @@ export const mediaShareMeta: ToolMeta = {
   category: 'Media',
   description:
     'Share a media file (image, audio, video or PDF) from the agent workspace in the chat, ' +
-    'so the user can see, play or open it inline (a PDF shows as a card with its first page). The file must already exist in the workspace — ' +
+    'so the user can see, play or open it inline (a PDF shows as a card with its first page). ' +
+    'On WhatsApp and Discord, the file is sent to that chat together with your reply. The file must already exist in the workspace — ' +
     'create it first with workspace_write, exec_run, or another tool. ' +
     'Supported: png/jpg/jpeg/gif/webp images, wav/mp3/m4a/ogg/webm/flac/aac audio, mp4/webm/ogv video, pdf documents. ' +
     'Use this whenever the user would benefit from viewing a generated chart, image, ' +
@@ -845,7 +846,7 @@ export const channelSendMeta: ToolMeta = {
     'daily summary, or remind a customer of an appointment. WhatsApp ' +
     'takes a phone number with country code. Only message people who ' +
     'expect it; in a workflow, put an approval step before messages to ' +
-    'customers when in doubt.',
+    'customers when in doubt. Can send a file along.',
 };
 
 // ── Assistant (owner + reminders) ─────────────────────────────────────────────
@@ -857,6 +858,7 @@ export const notifyOwnerMeta: ToolMeta = {
     'Send a short message to the owner (the person you work for) on their ' +
     'WhatsApp or other channel set in Settings → You. Use it when something ' +
     'needs their attention and they are not the one you are talking to. ' +
+    'Can pass on a file, such as a receipt a customer sent. ' +
     'Respects their quiet hours unless urgent=true.',
 };
 
