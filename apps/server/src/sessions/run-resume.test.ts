@@ -102,6 +102,19 @@ describe('recoverInterruptedRuns', () => {
     expect(ctx.sendToConversation).not.toHaveBeenCalled();
   });
 
+  it("keeps the chat's manual/auto approval choice", async () => {
+    const ctx = setup([
+      storedRun('r1', 's1', {
+        resume: { kind: 'chat', attended: true, approvalMode: 'ask' },
+      }),
+    ]);
+    await recoverInterruptedRuns(ctx.deps);
+    await flush();
+    expect(ctx.submitMessageStreaming).toHaveBeenCalledWith(
+      expect.objectContaining({ attended: true, approvalMode: 'ask' }),
+    );
+  });
+
   it('sends a continued channel run reply to the chat', async () => {
     const ctx = setup(
       [storedRun('r1', 's1', { resume: { kind: 'channel', attended: false } })],

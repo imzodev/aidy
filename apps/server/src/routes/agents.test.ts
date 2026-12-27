@@ -330,6 +330,57 @@ describe('Agent Routes', () => {
     });
   });
 
+  describe('PATCH /agents/:agentId/tool-approval', () => {
+    const patch = (payload: Record<string, unknown>, agentId = 'default') =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/agents/${agentId}/tool-approval`,
+        payload,
+      });
+
+    it('keeps the "always allow" rules when they are left out', async () => {
+      const set = await patch({ allow: ['git_push', 'git_push', 'browser'] });
+      expect(set.statusCode).toBe(200);
+      expect(set.json().toolApproval).toEqual({
+        allow: ['git_push', 'browser'],
+      });
+
+      const changed = await patch({ attended: 'allow' });
+      expect(changed.json().toolApproval).toEqual({
+        attended: 'allow',
+        allow: ['git_push', 'browser'],
+      });
+    });
+
+    it('removes rules with a shorter list, and everything with null', async () => {
+      await patch({ unattended: 'deny', allow: ['git_push'] });
+      const removed = await patch({ unattended: 'deny', allow: [] });
+      expect(removed.json().toolApproval).toEqual({ unattended: 'deny' });
+
+      const reset = await patch({ toolApproval: null });
+      expect(reset.statusCode).toBe(200);
+      expect(reset.json().toolApproval).toBeUndefined();
+    });
+
+    it('rejects invalid values', async () => {
+      for (const payload of [
+        { attended: 'deny' },
+        { unattended: 'ask' },
+        { allow: 'git_push' },
+        { allow: [''] },
+        { allow: [1] },
+        { allow: ['x'.repeat(301)] },
+        { allow: Array.from({ length: 101 }, (_, i) => `tool_${i}`) },
+      ]) {
+        expect((await patch(payload)).statusCode).toBe(400);
+      }
+    });
+
+    it('returns 404 for an unknown agent', async () => {
+      expect((await patch({ attended: 'ask' }, 'nope')).statusCode).toBe(404);
+    });
+  });
+
   describe('PATCH /agents/:agentId/run-budget', () => {
     it('sets, partly clears and fully clears the budget', async () => {
       const set = await app.inject({

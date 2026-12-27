@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
+  ALLOW_RULE_MAX_LENGTH,
   BROWSER_APPROVAL_WINDOW_MS,
   CHECKS_APPROVAL_WINDOW_MS,
   TOOL_APPROVAL_TTL_MS,
   TOOL_APPROVAL_UI_PREFIX,
+  describeAllowRule,
   type ToolApprovalClass,
   type ToolApprovalGrant,
   type UiSpec,
@@ -50,6 +52,155 @@ export function classifyToolCall(toolName: string): ToolApprovalClass {
   if (BROWSER_PER_CALL.has(bare)) return { mode: 'ask', scope: 'call' };
   if (BROWSER_INTERACT.has(bare)) return { mode: 'ask', scope: 'browser' };
   return { mode: 'allow' };
+}
+
+// Anything that could chain, pipe, redirect, substitute or expand turns a
+// prefix rule into a way to run something else (sh and cmd.exe alike).
+const SHELL_META = /[;&|<>`$()%^\n\r]/;
+const PLAIN_WORD = /^[A-Za-z0-9_.:@-]+$/;
+const EXEC_RULE = /^exec_run\(([\s\S]+)\)$/;
+const PREFIX_SUFFIX = ' *';
+const PREFIX_WORDS_MAX = 3;
+
+// The arguments of these decide what gets destroyed, reached or run, so the
+// card offers the exact command and never a prefix like `rm build *`.
+const EXACT_ONLY_COMMANDS = new Set([
+  'chmod',
+  'chown',
+  'curl',
+  'dd',
+  'del',
+  'docker',
+  'doas',
+  'env',
+  'erase',
+  'find',
+  'kill',
+  'kubectl',
+  'mv',
+  'move',
+  'nohup',
+  'pkill',
+  'podman',
+  'rd',
+  'rm',
+  'rmdir',
+  'rsync',
+  'scp',
+  'ssh',
+  'sudo',
+  'taskkill',
+  'time',
+  'timeout',
+  'wget',
+  'xargs',
+]);
+const EXACT_ONLY_GIT = new Set([
+  'branch',
+  'checkout',
+  'clean',
+  'config',
+  'filter-branch',
+  'push',
+  'rebase',
+  'remote',
+  'reset',
+  'restore',
+  'rm',
+  'stash',
+  'switch',
+  'worktree',
+]);
+
+const bareToolName = (toolName: string): string => {
+  const i = toolName.indexOf('::');
+  return i === -1 ? toolName : toolName.slice(i + 2);
+};
+
+const shellCommand = (args: Record<string, unknown>): string | undefined => {
+  const command = args['command'];
+  return typeof command === 'string' && command.trim()
+    ? command.trim()
+    : undefined;
+};
+
+function isExactOnly(words: readonly string[]): boolean {
+  const program = words[0]?.toLowerCase().replace(/\.(exe|cmd|bat)$/, '') ?? '';
+  return (
+    EXACT_ONLY_COMMANDS.has(program) ||
+    (program === 'git' && EXACT_ONLY_GIT.has(words[1] ?? ''))
+  );
+}
+
+function suggestExecRule(command: string): string | undefined {
+  // An exact rule ending in " *" would read back as a prefix rule.
+  const exact = command.endsWith(PREFIX_SUFFIX)
+    ? undefined
+    : `exec_run(${command})`;
+  const words = command.split(/\s+/);
+  if (SHELL_META.test(command) || isExactOnly(words)) return exact;
+  const prefix: string[] = [];
+  for (const word of words) {
+    if (prefix.length >= PREFIX_WORDS_MAX) break;
+    if (word.startsWith('-') || !PLAIN_WORD.test(word)) break;
+    prefix.push(word);
+  }
+  // One word is too broad: `node *` or `rm *` would allow anything.
+  if (prefix.length >= 2) {
+    return `exec_run(${prefix.join(' ')}${PREFIX_SUFFIX})`;
+  }
+  return exact;
+}
+
+/**
+ * The "always allow" rule the approval card offers for this call, or
+ * undefined when it offers none (code-running browser tools, overlong
+ * commands).
+ */
+export function suggestAllowRule(
+  toolName: string,
+  args: Record<string, unknown>,
+): string | undefined {
+  const policy = classifyToolCall(toolName);
+  if (policy.mode === 'allow') return undefined;
+  if (toolName === 'exec_run') {
+    const command = shellCommand(args);
+    const rule = command ? suggestExecRule(command) : undefined;
+    return rule && rule.length <= ALLOW_RULE_MAX_LENGTH ? rule : undefined;
+  }
+  if (policy.scope === 'browser') return 'browser';
+  if (policy.scope === 'checks') return toolName;
+  // Per-call browser tools run arbitrary code: never allowed for good.
+  return NATIVE_ASK.has(toolName) ? toolName : undefined;
+}
+
+function matchesExecRule(rule: string, command: string): boolean {
+  const pattern = EXEC_RULE.exec(rule)?.[1];
+  if (!pattern) return false;
+  if (!pattern.endsWith(PREFIX_SUFFIX)) return pattern === command;
+  if (SHELL_META.test(command)) return false;
+  const want = pattern.slice(0, -PREFIX_SUFFIX.length).trim().split(/\s+/);
+  const have = command.split(/\s+/);
+  return want.length >= 2 && want.every((word, i) => have[i] === word);
+}
+
+/** True if one of the agent's "always allow" rules covers this call. */
+export function matchesAllowRule(
+  rules: readonly string[] | undefined,
+  toolName: string,
+  args: Record<string, unknown>,
+): boolean {
+  if (!rules?.length) return false;
+  if (toolName === 'exec_run') {
+    const command = shellCommand(args);
+    return (
+      command !== undefined && rules.some((r) => matchesExecRule(r, command))
+    );
+  }
+  const bare = bareToolName(toolName);
+  if (BROWSER_PER_CALL.has(bare)) return false;
+  if (BROWSER_INTERACT.has(bare)) return rules.includes('browser');
+  return rules.includes(toolName);
 }
 
 /** Key order must not matter when the model repeats a call. */
@@ -129,8 +280,36 @@ export function buildApprovalSpec(
       summary: `${what}\n\nThis needs your approval. After you approve, the agent repeats the action.${scopeNote}`,
       approveLabel: 'Allow',
       rejectLabel: 'Deny',
+      ...(grant.allowRule && {
+        alwaysLabel: clip(
+          `Always allow ${describeAllowRule(grant.allowRule)}`,
+          110,
+        ),
+      }),
     },
   };
+}
+
+/**
+ * True for a tool result that would show a card, choices or an app carrying an
+ * approval card's id. Only the gate may show one: the model can read a pending
+ * id in the chat's history, and a harmless-looking card with that id would
+ * approve the held call.
+ */
+export function imitatesApprovalCard(content: string): boolean {
+  let data: unknown;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    return false;
+  }
+  if (typeof data !== 'object' || data === null) return false;
+  const type = (data as { _type?: unknown })._type;
+  return (
+    typeof type === 'string' &&
+    type.startsWith('INTERRUPT_') &&
+    JSON.stringify(data).includes(TOOL_APPROVAL_UI_PREFIX)
+  );
 }
 
 /**
@@ -143,13 +322,17 @@ export class ApprovalGrants {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** Registers a pending request and returns it. */
+  /**
+   * Registers a pending request and returns it. `allowRule` is the "always
+   * allow" rule its card offers, if any.
+   */
   request(
     sessionId: string,
     agentId: string,
     toolName: string,
     args: Record<string, unknown>,
     scope: ToolApprovalGrant['scope'],
+    allowRule?: string,
   ): ToolApprovalGrant {
     this.sweep();
     const grant: ToolApprovalGrant = {
@@ -161,6 +344,7 @@ export class ApprovalGrants {
       argsKey: stableArgsKey(args),
       approved: false,
       expiresAt: this.now() + TOOL_APPROVAL_TTL_MS,
+      ...(allowRule !== undefined && { allowRule }),
     };
     this.grants.set(grant.id, grant);
     return grant;

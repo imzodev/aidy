@@ -5,6 +5,8 @@ import type { CreateAgentInput } from '../types';
 import {
   AGENT_ATTENDED_APPROVAL_VALUES,
   AGENT_UNATTENDED_APPROVAL_VALUES,
+  AGENT_ALLOW_RULES_MAX,
+  ALLOW_RULE_MAX_LENGTH,
   type AgentRunBudget,
   type AgentCodeChecks,
   type AgentToolApproval,
@@ -378,14 +380,16 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
   /**
    * PATCH /agents/:agentId/tool-approval
    * How the agent's risky tools (shell, deletes, sends, browser actions) are
-   * approved. Body: { attended?: 'ask' | 'allow', unattended?: 'allow' | 'deny' }
-   * (each optional; omitted = default), or { toolApproval: null } to reset.
+   * approved. Body: { attended?: 'ask' | 'allow', unattended?: 'allow' | 'deny',
+   * allow?: string[] } (attended/unattended omitted = default; allow omitted =
+   * keep the current "always allow" rules), or { toolApproval: null } to reset.
    */
   app.patch('/agents/:agentId/tool-approval', async (request, reply) => {
     const { agentId } = request.params as { agentId: string };
     const body = (request.body ?? {}) as {
       attended?: unknown;
       unattended?: unknown;
+      allow?: unknown;
       toolApproval?: unknown;
     };
 
@@ -416,7 +420,31 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
           error: `Invalid request: unattended must be one of ${AGENT_UNATTENDED_APPROVAL_VALUES.join(', ')}`,
         };
       }
+      if (
+        body.allow !== undefined &&
+        !(
+          Array.isArray(body.allow) &&
+          body.allow.length <= AGENT_ALLOW_RULES_MAX &&
+          body.allow.every(
+            (rule: unknown) =>
+              typeof rule === 'string' &&
+              rule.length > 0 &&
+              rule.length <= ALLOW_RULE_MAX_LENGTH,
+          )
+        )
+      ) {
+        reply.code(400);
+        return {
+          error: `Invalid request: allow must be at most ${AGENT_ALLOW_RULES_MAX} rules of 1-${ALLOW_RULE_MAX_LENGTH} characters`,
+        };
+      }
+      // Rules are added from approval cards; leaving `allow` out must not
+      // drop them.
+      const allow: string[] | undefined = Array.isArray(body.allow)
+        ? [...new Set(body.allow as string[])]
+        : agentRegistry.getAgent(agentId)?.toolApproval?.allow;
       setting = {
+        ...(allow && allow.length > 0 && { allow }),
         ...(attended !== undefined && {
           attended: attended as AgentToolApproval['attended'],
         }),

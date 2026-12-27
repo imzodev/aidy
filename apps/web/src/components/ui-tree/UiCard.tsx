@@ -6,13 +6,14 @@ import {
   LoaderCircle,
   X,
 } from 'lucide-solid';
-import type {
-  PlanAction,
-  UiCardProps,
-  UiCell,
-  UiField,
-  UiNode,
-  UiResponse,
+import {
+  TOOL_APPROVAL_ALWAYS_FIELD,
+  type PlanAction,
+  type UiCardProps,
+  type UiCell,
+  type UiField,
+  type UiNode,
+  type UiResponse,
 } from '@aidyagent/shared-types';
 
 type Scalar = string | number | boolean;
@@ -162,6 +163,22 @@ export function UiCard(props: UiCardProps) {
                   >
                     {a.approveLabel ?? 'Approve'}
                   </button>
+                  <Show when={a.alwaysLabel}>
+                    {(label) => (
+                      <button
+                        type="button"
+                        class={`${quietBtn} min-w-0 truncate`}
+                        title={label()}
+                        onClick={() =>
+                          respond('approve', {
+                            values: { [TOOL_APPROVAL_ALWAYS_FIELD]: true },
+                          })
+                        }
+                      >
+                        {label()}
+                      </button>
+                    )}
+                  </Show>
                   <button
                     type="button"
                     class={quietBtn}

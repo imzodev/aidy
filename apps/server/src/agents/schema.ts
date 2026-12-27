@@ -7,6 +7,8 @@ import {
   MAX_FALLBACK_MODELS,
   AGENT_ATTENDED_APPROVAL_VALUES,
   AGENT_UNATTENDED_APPROVAL_VALUES,
+  AGENT_ALLOW_RULES_MAX,
+  ALLOW_RULE_MAX_LENGTH,
   REASONING_EFFORT_VALUES,
   CODE_CHECK_KINDS,
   type AgentCodeChecks,
@@ -180,6 +182,10 @@ export const AgentSchema = z.object({
     .object({
       attended: z.enum(AGENT_ATTENDED_APPROVAL_VALUES).optional(),
       unattended: z.enum(AGENT_UNATTENDED_APPROVAL_VALUES).optional(),
+      allow: z
+        .array(z.string().min(1).max(ALLOW_RULE_MAX_LENGTH))
+        .max(AGENT_ALLOW_RULES_MAX)
+        .optional(),
     })
     .optional(),
   // Graceful stop: past either limit the agent wraps up with a summary.

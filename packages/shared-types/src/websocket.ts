@@ -237,6 +237,8 @@ export type SessionMessageRequest = WSMessage<
     reasoningEffort?: import('./reasoning.js').ReasoningEffort;
     /** Plan mode: read-only tools only, ending in a proposed plan. */
     planMode?: boolean;
+    /** Manual/auto approval of risky tools for this chat; absent = agent's. */
+    approvalMode?: import('./tool-approval.js').ToolApprovalMode;
     /** Ids of previously-uploaded attachments to link to this message */
     attachmentIds?: string[];
     metadata?: Record<string, unknown>;

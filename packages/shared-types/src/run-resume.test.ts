@@ -33,6 +33,19 @@ describe('readRunResumeInfo', () => {
     });
   });
 
+  it("keeps the chat's approval mode only when it is a known one", () => {
+    const read = (approvalMode: unknown) =>
+      readRunResumeInfo({
+        resume: { kind: 'chat', attended: true, approvalMode },
+      });
+    expect(read('ask')).toEqual({
+      kind: 'chat',
+      attended: true,
+      approvalMode: 'ask',
+    });
+    expect(read('sudo')).toEqual({ kind: 'chat', attended: true });
+  });
+
   it('ignores missing or unknown tags', () => {
     expect(readRunResumeInfo(null)).toBeUndefined();
     expect(readRunResumeInfo({})).toBeUndefined();
