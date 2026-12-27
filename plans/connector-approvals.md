@@ -1,7 +1,6 @@
 # Connector approvals and approving from WhatsApp
 
-Status: approved, 2026-12-27. Step 0 is done in the pull request that adds this
-file; the rest is not built yet.
+Status: approved, 2026-12-27. Steps 0 and 1 are done; the rest is not built yet.
 
 ## Goal
 
@@ -142,6 +141,8 @@ The manual/auto switch and the "Always allow" rules.
   call and record it before the first model turn. The automatic code check
   already records a call this way.
 - Card text: drop "the agent repeats the action".
+- Browser clicks and typing are the exception: approving still opens the
+  10-minute window, and the model looks at the page again.
 
 **Done when** approving a call runs it once with the arguments on the card,
 even if the model would have worded them differently.

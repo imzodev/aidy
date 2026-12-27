@@ -34,8 +34,22 @@ function setup(toolApproval?: AgentToolApproval) {
       tools: ['exec_run', 'render_ui'],
       ...(toolApproval ? { toolApproval } : {}),
     },
+    {
+      id: 'agent2',
+      name: 'Other',
+      enabled: true,
+      systemPrompt: 'Prompt',
+      model: 'mock/mock',
+      version: 1,
+      tools: ['exec_run'],
+    },
   ]);
-  const execute = vi.fn(async () => ({ ok: true as const, content: 'ran' }));
+  const execute = vi.fn(async (_args: Record<string, unknown>) => ({
+    ok: true as const,
+    content: 'ran',
+  }));
+  /** What the model was sent, one entry per turn. */
+  const requests: ModelRequest[] = [];
   const exec: BuiltinTool = {
     name: 'exec_run',
     description: 'run',
@@ -59,6 +73,7 @@ function setup(toolApproval?: AgentToolApproval) {
       invocation: {
         invoke: vi.fn(),
         invokeStream: vi.fn(async function* (request: ModelRequest) {
+          requests.push({ ...request, messages: [...request.messages] });
           yield ok({
             type: 'stream.started',
             providerId: 'mock',
@@ -73,7 +88,11 @@ function setup(toolApproval?: AgentToolApproval) {
                 arguments: fakeCard ?? { command },
               },
             });
-            yield ok({ type: 'stream.finished', finishReason: 'tool_calls' });
+            yield ok({
+              type: 'stream.finished',
+              finishReason: 'tool_calls',
+              reasoningContent: `why ${command}`,
+            });
             return;
           }
           yield ok({ type: 'stream.content_delta', delta: 'Done.' });
@@ -97,6 +116,7 @@ function setup(toolApproval?: AgentToolApproval) {
       render?: Record<string, unknown>;
       mode?: ToolApprovalMode;
       attended?: boolean;
+      agentId?: string;
     } = {},
   ): Promise<UiSpec | undefined> => {
     if (opts.run !== undefined) command = opts.run;
@@ -106,7 +126,7 @@ function setup(toolApproval?: AgentToolApproval) {
       sessionId,
       role: 'user',
       content,
-      agentId: 'agent1',
+      agentId: opts.agentId ?? 'agent1',
       providerId: 'mock',
       modelId: 'mock',
       ...(opts.attended === false ? {} : { attended: true }),
@@ -117,8 +137,13 @@ function setup(toolApproval?: AgentToolApproval) {
     });
     return card;
   };
-  return { agents, execute, newSession, send };
+  return { agents, execute, newSession, requests, send, service };
 }
+
+const answer = (card: UiSpec | undefined, action: 'approve' | 'reject') => {
+  if (!card) throw new Error('expected an approval card');
+  return formatUiResponse(card, { uiId: card.id, action });
+};
 
 const alwaysAllow = (card: UiSpec) =>
   formatUiResponse(card, {
@@ -126,6 +151,106 @@ const alwaysAllow = (card: UiSpec) =>
     action: 'approve',
     values: { always: true },
   });
+
+describe('answering an approval card', () => {
+  it('runs the call on the card, however the model would word it now', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    ctx.requests.length = 0;
+    const next = await ctx.send(id, answer(card, 'approve'), {
+      run: 'rm -rf build dist',
+    });
+
+    expect(next).toBeUndefined();
+    expect(ctx.execute).toHaveBeenCalledTimes(1);
+    expect(ctx.execute.mock.calls[0]?.[0]).toEqual({ command: 'rm -rf build' });
+    // The model is only asked once, with the result already there.
+    expect(ctx.requests).toHaveLength(1);
+    expect(ctx.requests[0]?.messages.at(-1)).toMatchObject({
+      role: 'tool',
+      content: 'ran',
+    });
+  });
+
+  it("saves the call with the model's own reasoning", async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    await ctx.send(id, answer(card, 'approve'), { run: 'x' });
+
+    const saved = await ctx.service.listMessages(id);
+    const [call, result, reply] = saved.slice(-3);
+    expect(call).toMatchObject({
+      role: 'assistant',
+      reasoningContent: 'why rm -rf build',
+      metadata: {
+        toolCalls: [
+          { name: 'exec_run', arguments: '{"command":"rm -rf build"}' },
+        ],
+      },
+    });
+    expect(result).toMatchObject({ role: 'tool', content: 'ran' });
+    expect(reply).toMatchObject({ role: 'assistant', content: 'Done.' });
+  });
+
+  it('covers one run: the same command asks again', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    await ctx.send(id, answer(card, 'approve'));
+    expect(await ctx.send(id, 'again')).toBeDefined();
+    expect(ctx.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('is used up even when the chat is on auto by then', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    await ctx.send(id, answer(card, 'approve'), { mode: 'allow' });
+    expect(ctx.execute).toHaveBeenCalledTimes(1);
+    expect(await ctx.send(id, 'again', { mode: 'ask' })).toBeDefined();
+  });
+
+  it('answering the same card twice runs it once', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    const yes = answer(card, 'approve');
+    await ctx.send(id, yes);
+    await ctx.send(id, yes);
+    expect(ctx.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs nothing when denied', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    ctx.requests.length = 0;
+    await ctx.send(id, answer(card, 'reject'));
+    expect(ctx.execute).not.toHaveBeenCalled();
+    expect(ctx.requests[0]?.messages.at(-1)?.role).toBe('user');
+  });
+
+  it('does not run it for another agent picked in the meantime', async () => {
+    const ctx = setup();
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    const next = await ctx.send(id, answer(card, 'approve'), {
+      agentId: 'agent2',
+    });
+    expect(next).toBeDefined();
+    expect(ctx.execute).not.toHaveBeenCalled();
+  });
+
+  it('does not count when it comes from an unattended run', async () => {
+    const ctx = setup({ unattended: 'deny' });
+    const id = await ctx.newSession();
+    const card = await ctx.send(id, 'go', { run: 'rm -rf build' });
+    await ctx.send(id, answer(card, 'approve'), { attended: false });
+    expect(ctx.execute).not.toHaveBeenCalled();
+  });
+});
 
 describe('approval gate in a chat run', () => {
   it('asks before running a shell command and offers "always allow"', async () => {
