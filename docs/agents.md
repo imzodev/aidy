@@ -103,7 +103,7 @@ Other families (MiMo, GLM, Kimi, Qwen, older MiniMax models) are left out until 
 
 Some tools act outside the chat, so Aidy asks before they run: shell commands (`exec_run`), deleting files (`workspace_delete`), pushing to git (`git_push`), sending through a channel (`channel_send`), code checks, and clicking or typing in the browser. The chat shows a card with what would run and the buttons **Allow**, **Always allow …** and **Deny**.
 
-- **Allow** covers that one call. For the browser it covers clicking and typing for about 10 minutes, and for code checks the same commands for the rest of the chat.
+- **Allow** runs exactly the call on the card, once. For the browser it covers clicking and typing for about 10 minutes, and for code checks the same commands for the rest of the chat.
 - **Always allow** saves a rule for that agent, and the button says exactly what it covers. A rule like `pnpm test *` covers commands that start with those words, but not ones that chain, pipe or redirect. Commands such as `rm`, `ssh` or `git push` only get a rule for the exact command. Browser tools that run code or upload files never get one.
 - **Rules apply to every run of the agent**, including background runs and chat channels, not only the chat where you added them. They are listed on the agent's page as **Always allowed**; click the × to be asked again.
 - **Auto** (the lightning button in the message box) runs risky tools without asking in that chat. It overrides the agent's setting until you reload the page.

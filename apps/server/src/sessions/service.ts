@@ -31,6 +31,7 @@ import {
   resolveToolApproval,
   runBudgetNotice,
   type AgentToolApproval,
+  type HeldToolCall,
   type RunBudgetExceeded,
   type ToolApprovalMode,
   type ToolAuditInput,
@@ -84,6 +85,7 @@ import {
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
 import { READ_ONLY_BUILTIN_TOOLS } from '../tools/catalog.js';
+import { approvedCallTurn } from './approved-call.js';
 import { ToolCallGuard } from './tool-call-guard.js';
 import { findPresetModel } from '../providers/model-limits.js';
 import {
@@ -1558,6 +1560,7 @@ export class SessionMessageService {
 
     // A genuine user message may answer an approval card. The model cannot
     // write user messages, so this is the only way a grant gets approved.
+    let approved: { agentId: string; call: HeldToolCall } | undefined;
     if (
       input.role === 'user' &&
       input.attended === true &&
@@ -1571,6 +1574,9 @@ export class SessionMessageService {
           answer.approved,
         );
         if (grant) {
+          if (answer.approved && grant.heldCall) {
+            approved = { agentId: grant.agentId, call: grant.heldCall };
+          }
           this.recordToolAudit?.({
             sessionId: input.sessionId,
             agentId: grant.agentId,
@@ -2265,10 +2271,15 @@ export class SessionMessageService {
         const llmStartedAt = new Date();
         const roundUsage = { prompt: 0, completion: 0 };
 
-        const stream = this.providers.invocation.invokeStream(
-          modelRequest,
-          invokeOptions,
-        );
+        // The run that answers an approval starts with the approved call, not
+        // with the model. It then takes the same path as any other call.
+        const replayed =
+          round === 0 && offerTools && approved?.agentId === agentId
+            ? approved.call
+            : undefined;
+        const stream = replayed
+          ? approvedCallTurn(replayed, `approved_${run.id}`)
+          : this.providers.invocation.invokeStream(modelRequest, invokeOptions);
 
         for await (const event of stream) {
           if (!event.ok) {
@@ -2364,22 +2375,24 @@ export class SessionMessageService {
           }
         }
 
-        this.recordRunSpan?.({
-          runId: run.id,
-          sessionId: input.sessionId,
-          agentId,
-          kind: 'llm',
-          name: finalModelId,
-          startedAt: llmStartedAt.toISOString(),
-          durationMs: Date.now() - llmStartedAt.getTime(),
-          status: hasError ? 'error' : 'ok',
-          ...(hasError && { error: errorCode }),
-          round: round + 1,
-          providerId: finalProviderId,
-          modelId: finalModelId,
-          promptTokens: roundUsage.prompt,
-          completionTokens: roundUsage.completion,
-        });
+        if (!replayed) {
+          this.recordRunSpan?.({
+            runId: run.id,
+            sessionId: input.sessionId,
+            agentId,
+            kind: 'llm',
+            name: finalModelId,
+            startedAt: llmStartedAt.toISOString(),
+            durationMs: Date.now() - llmStartedAt.getTime(),
+            status: hasError ? 'error' : 'ok',
+            ...(hasError && { error: errorCode }),
+            round: round + 1,
+            providerId: finalProviderId,
+            modelId: finalModelId,
+            promptTokens: roundUsage.prompt,
+            completionTokens: roundUsage.completion,
+          });
+        }
 
         if (hasError) {
           return this.handleFailure(
@@ -2553,6 +2566,7 @@ export class SessionMessageService {
               realBuiltinTool !== undefined || tc.name.includes('::'),
               input.attended !== true,
               input.approvalMode,
+              finalReasoningContent,
             );
             const builtinTool = gate ?? realBuiltinTool;
             if (builtinTool) {
@@ -3241,6 +3255,7 @@ export class SessionMessageService {
               ? 'deny'
               : this.codeCheckClearance(
                   input.sessionId,
+                  agentId,
                   agent?.toolApproval,
                   input.attended === true,
                   codeChecksKey(commands),
@@ -3656,6 +3671,7 @@ export class SessionMessageService {
    */
   private codeCheckClearance(
     sessionId: string,
+    agentId: string,
     approvalSetting: AgentToolApproval | undefined,
     attended: boolean,
     key: string,
@@ -3669,6 +3685,7 @@ export class SessionMessageService {
     if (decision === 'deny') return 'deny';
     return this.approvalGrants.consume(
       sessionId,
+      agentId,
       CODE_CHECK_TOOL,
       { checks: key },
       'checks',
@@ -3681,10 +3698,10 @@ export class SessionMessageService {
    * Applies the agent's approval setting to a risky call. Returns a stand-in
    * tool when the call must not run yet: it asks the person (interrupt card)
    * or refuses (unattended runs of an agent set to deny). Returns undefined
-   * when the call may run: it needs no approval, the agent or the chat's mode
-   * allows it, one of the agent's "always allow" rules covers it, or an
-   * earlier approval covers it (used up here). Unattended runs default to
-   * allow so existing automations keep working; nobody can answer a card.
+   * when the call may run: it needs no approval, an approval covers it (used
+   * up here), the agent or the chat's mode allows it, or one of the agent's
+   * "always allow" rules covers it. Unattended runs default to allow so
+   * existing automations keep working; nobody can answer a card.
    */
   private gateToolCall(
     sessionId: string,
@@ -3694,6 +3711,7 @@ export class SessionMessageService {
     callable: boolean,
     unattended: boolean,
     chatMode: ToolApprovalMode | undefined,
+    reasoningContent: string | undefined,
   ): BuiltinTool | undefined {
     if (!callable) return undefined;
     const policy = classifyToolCall(tc.name);
@@ -3714,6 +3732,21 @@ export class SessionMessageService {
         event,
         args: redactToolArgs(tc.name, gateArgs),
       });
+    // First, so an approval is used up even when "always allow" was picked or
+    // the chat was switched to auto: it must not cover a second call later.
+    if (
+      !unattended &&
+      this.approvalGrants.consume(
+        sessionId,
+        agentId,
+        tc.name,
+        gateArgs,
+        policy.scope,
+      )
+    ) {
+      audit('ran_with_approval');
+      return undefined;
+    }
     const decision = resolveToolApproval(
       approvalSetting,
       !unattended,
@@ -3741,19 +3774,25 @@ export class SessionMessageService {
         error: `Blocked: "${tc.name}" is not allowed for this agent when no one is in the chat to approve it. Do not retry; tell the user what you wanted to do instead.`,
       }));
     }
-    if (
-      this.approvalGrants.consume(sessionId, tc.name, gateArgs, policy.scope)
-    ) {
-      audit('ran_with_approval');
-      return undefined;
-    }
+    const allowRule = suggestAllowRule(tc.name, gateArgs);
     const grant = this.approvalGrants.request(
       sessionId,
       agentId,
       tc.name,
       gateArgs,
       policy.scope,
-      suggestAllowRule(tc.name, gateArgs),
+      {
+        ...(allowRule !== undefined && { allowRule }),
+        // The page may have changed by the time a click is approved, so the
+        // model looks again instead.
+        ...(policy.scope !== 'browser' && {
+          heldCall: {
+            name: tc.name,
+            arguments: tc.arguments,
+            ...(reasoningContent !== undefined && { reasoningContent }),
+          },
+        }),
+      },
     );
     audit('approval_requested');
     const ui = buildApprovalSpec(grant, tc.name, gateArgs);

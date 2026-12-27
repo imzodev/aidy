@@ -100,6 +100,17 @@ export type ToolApprovalClass =
   | { mode: 'allow' }
   | { mode: 'ask'; scope: ToolApprovalScope };
 
+/** A held call as the model made it, so that approving it runs exactly this. */
+export type HeldToolCall = {
+  name: string;
+  arguments: Record<string, unknown>;
+  /**
+   * The model's reasoning for the call. DeepSeek and MiniMax reject a history
+   * where a tool call comes without it.
+   */
+  reasoningContent?: string;
+};
+
 /** A pending or resolved approval request. */
 export type ToolApprovalGrant = {
   id: string;
@@ -113,6 +124,8 @@ export type ToolApprovalGrant = {
   expiresAt: number;
   /** The "always allow" rule the card offers, if any. */
   allowRule?: string;
+  /** What to run once approved. Absent when approving opens a window instead. */
+  heldCall?: HeldToolCall;
 };
 
 /** Card field set when the person picks "Always allow". */

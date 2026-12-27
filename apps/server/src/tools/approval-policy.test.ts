@@ -45,31 +45,43 @@ describe('ApprovalGrants', () => {
   it('approves a call once, for the same arguments only', () => {
     const g = new ApprovalGrants();
     const grant = g.request('s1', 'a1', 'exec_run', { b: 1, a: 2 }, 'call');
-    expect(g.consume('s1', 'exec_run', { a: 2, b: 1 }, 'call')).toBe(false);
+    expect(g.consume('s1', 'a1', 'exec_run', { a: 2, b: 1 }, 'call')).toBe(
+      false,
+    );
     g.resolve('s1', grant.id, true);
-    expect(g.consume('s1', 'exec_run', { a: 3, b: 1 }, 'call')).toBe(false);
-    expect(g.consume('s1', 'exec_run', { a: 2, b: 1 }, 'call')).toBe(true);
-    expect(g.consume('s1', 'exec_run', { a: 2, b: 1 }, 'call')).toBe(false);
+    expect(g.consume('s1', 'a1', 'exec_run', { a: 3, b: 1 }, 'call')).toBe(
+      false,
+    );
+    expect(g.consume('s1', 'a1', 'exec_run', { a: 2, b: 1 }, 'call')).toBe(
+      true,
+    );
+    expect(g.consume('s1', 'a1', 'exec_run', { a: 2, b: 1 }, 'call')).toBe(
+      false,
+    );
   });
   it('ignores approvals from another session and denials', () => {
     const g = new ApprovalGrants();
     const grant = g.request('s1', 'a1', 'exec_run', {}, 'call');
     g.resolve('s2', grant.id, true);
-    expect(g.consume('s1', 'exec_run', {}, 'call')).toBe(false);
+    expect(g.consume('s1', 'a1', 'exec_run', {}, 'call')).toBe(false);
     g.resolve('s1', grant.id, false);
     g.resolve('s1', grant.id, true);
-    expect(g.consume('s1', 'exec_run', {}, 'call')).toBe(false);
+    expect(g.consume('s1', 'a1', 'exec_run', {}, 'call')).toBe(false);
   });
   it('opens a browser window that expires', () => {
     let t = 1000;
     const g = new ApprovalGrants(() => t);
     const grant = g.request('s1', 'a1', 'p::browser_click', {}, 'browser');
-    expect(g.consume('s1', 'p::browser_click', {}, 'browser')).toBe(false);
+    expect(g.consume('s1', 'a1', 'p::browser_click', {}, 'browser')).toBe(
+      false,
+    );
     g.resolve('s1', grant.id, true);
-    expect(g.consume('s1', 'p::browser_type', { x: 1 }, 'browser')).toBe(true);
-    expect(g.consume('s2', 'p::browser_type', {}, 'browser')).toBe(false);
+    expect(g.consume('s1', 'a1', 'p::browser_type', { x: 1 }, 'browser')).toBe(
+      true,
+    );
+    expect(g.consume('s2', 'a1', 'p::browser_type', {}, 'browser')).toBe(false);
     t += 11 * 60 * 1000;
-    expect(g.consume('s1', 'p::browser_type', {}, 'browser')).toBe(false);
+    expect(g.consume('s1', 'a1', 'p::browser_type', {}, 'browser')).toBe(false);
   });
   it('expires unanswered requests', () => {
     let t = 0;
@@ -77,7 +89,27 @@ describe('ApprovalGrants', () => {
     const grant = g.request('s1', 'a1', 'exec_run', {}, 'call');
     t += 16 * 60 * 1000;
     g.resolve('s1', grant.id, true);
-    expect(g.consume('s1', 'exec_run', {}, 'call')).toBe(false);
+    expect(g.consume('s1', 'a1', 'exec_run', {}, 'call')).toBe(false);
+  });
+});
+
+describe('what the card says', () => {
+  const summary = (args: Record<string, unknown>) => {
+    const g = new ApprovalGrants();
+    const grant = g.request('s1', 'a1', 'exec_run', args, 'call');
+    const spec = buildApprovalSpec(grant, 'exec_run', args);
+    expect(parseUiSpec(spec).ok).toBe(true);
+    return spec.root.type === 'approval' ? (spec.root.summary ?? '') : '';
+  };
+
+  it('shows the folder a command runs in', () => {
+    expect(summary({ command: 'ls', cwd: 'src' })).toContain(
+      'Run a shell command in src: ls\n',
+    );
+  });
+  it('says how much of a long command is hidden', () => {
+    const text = summary({ command: `echo ${'x'.repeat(3000)}; rm -rf a` });
+    expect(text).toContain('(+1015 characters not shown)');
   });
 });
 
@@ -185,7 +217,9 @@ describe('"always allow" rules', () => {
     const g = new ApprovalGrants();
     const args = { command: 'pnpm test' };
     const rule = suggestAllowRule('exec_run', args);
-    const grant = g.request('s1', 'a1', 'exec_run', args, 'call', rule);
+    const grant = g.request('s1', 'a1', 'exec_run', args, 'call', {
+      ...(rule !== undefined && { allowRule: rule }),
+    });
     const spec = buildApprovalSpec(grant, 'exec_run', args);
     expect(parseUiSpec(spec).ok).toBe(true);
     const answer = (action: 'approve' | 'reject') =>
@@ -270,15 +304,21 @@ describe('code check approvals', () => {
     let t = 0;
     const g = new ApprovalGrants(() => t);
     const args = { checks: key };
-    expect(g.consume('s1', 'code_check', args, 'checks')).toBe(false);
+    expect(g.consume('s1', 'a1', 'code_check', args, 'checks')).toBe(false);
     const grant = g.request('s1', 'a1', 'code_check', args, 'checks');
     g.resolve('s1', grant.id, true);
     t = 60 * 60 * 1000;
-    expect(g.consume('s1', 'code_check', args, 'checks')).toBe(true);
-    expect(g.consume('s1', 'code_check', args, 'checks')).toBe(true);
-    expect(g.consume('s2', 'code_check', args, 'checks')).toBe(false);
+    expect(g.consume('s1', 'a1', 'code_check', args, 'checks')).toBe(true);
+    expect(g.consume('s1', 'a1', 'code_check', args, 'checks')).toBe(true);
+    expect(g.consume('s2', 'a1', 'code_check', args, 'checks')).toBe(false);
     expect(
-      g.consume('s1', 'code_check', { checks: `${key}\n.\u0000rm` }, 'checks'),
+      g.consume(
+        's1',
+        'a1',
+        'code_check',
+        { checks: `${key}\n.\u0000rm` },
+        'checks',
+      ),
     ).toBe(false);
   });
 
