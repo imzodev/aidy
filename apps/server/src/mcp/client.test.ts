@@ -43,6 +43,66 @@ describe('McpClientService', () => {
     });
   });
 
+  describe('the browser that Aidy runs itself', () => {
+    const documented: McpServerConfig = {
+      id: 'playwright',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@playwright/mcp@latest'],
+    };
+    const createBrowser = () => ({
+      listTools: vi.fn(async () => [
+        { name: 'browser_navigate', description: 'Open', inputSchema: {} },
+      ]),
+      callTool: vi.fn(async () => ({
+        content: [{ type: 'text' as const, text: 'opened' }],
+      })),
+      close: vi.fn(async () => {}),
+    });
+
+    it('takes the place of the program, and is told who calls', async () => {
+      const browser = createBrowser();
+      const service = createMcpClientService({ browser });
+      await service.connect(documented);
+      expect(service.isConnected('playwright')).toBe(true);
+      expect(service.getTools('playwright')).toHaveLength(1);
+
+      const caller = {
+        agentId: 'sales',
+        sessionId: 's1',
+        guest: true,
+        privateChat: false,
+      };
+      const args = { url: 'https://example.com' };
+      const result = await service.callTool(
+        'playwright',
+        'browser_navigate',
+        args,
+        { caller },
+      );
+      expect(result.content).toEqual([{ type: 'text', text: 'opened' }]);
+      expect(browser.callTool).toHaveBeenCalledWith('browser_navigate', args, {
+        caller,
+      });
+
+      await service.disconnect('playwright');
+      expect(browser.close).toHaveBeenCalled();
+      expect(service.isConnected('playwright')).toBe(false);
+    });
+
+    it('is not used for a server that was set up differently', async () => {
+      const browser = createBrowser();
+      const service = createMcpClientService({ browser });
+      await service
+        .connect({
+          ...documented,
+          command: 'aidy-no-such-program',
+        })
+        .catch(() => {});
+      expect(browser.listTools).not.toHaveBeenCalled();
+    });
+  });
+
   describe('isConnected', () => {
     it('should return false before connect', () => {
       expect(mcpService.isConnected('test')).toBe(false);
@@ -461,8 +521,7 @@ describe("a service's own question", () => {
     if (!confirmation) throw new Error('expected a question');
 
     const sent = await service.callTool('gmail', 'send_message', args, {
-      ...confirmation.replyTo,
-      value: 'ALLOW_ONCE',
+      confirmation: { ...confirmation.replyTo, value: 'ALLOW_ONCE' },
     });
     expect(sent).toMatchObject({ content: [{ type: 'text', text: 'sent' }] });
     expect(calls[1]).toMatchObject({

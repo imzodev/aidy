@@ -19,6 +19,7 @@ export const RoutePaths = {
   BACKUPS: '/backups',
   ADDONS: '/addons',
   WORKFLOWS: '/workflows',
+  BROWSER: '/browser',
   API_KEYS: '/api-keys',
   SETTINGS: '/settings',
 } as const;
@@ -44,6 +45,7 @@ export const viewToRouteMap: Record<ViewType, RoutePath> = {
   'addon-view': RoutePaths.ADDONS,
   workflows: RoutePaths.WORKFLOWS,
   'workflow-detail': RoutePaths.WORKFLOWS,
+  browser: RoutePaths.BROWSER,
   'api-keys': RoutePaths.API_KEYS,
   settings: RoutePaths.SETTINGS,
 };
@@ -66,6 +68,7 @@ export const routeToViewMap: Record<string, ViewType> = {
   [RoutePaths.BACKUPS]: 'backups',
   [RoutePaths.ADDONS]: 'addons',
   [RoutePaths.WORKFLOWS]: 'workflows',
+  [RoutePaths.BROWSER]: 'browser',
   [RoutePaths.API_KEYS]: 'api-keys',
   [RoutePaths.SETTINGS]: 'settings',
 };

@@ -37,6 +37,7 @@ vi.mock('lucide-solid', () => {
     'MessageSquare',
     'Search',
     'EyeOff',
+    'Globe',
   ]) {
     out[name] = Stub;
   }

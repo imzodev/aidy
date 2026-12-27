@@ -1,6 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library';
-import type { WaitingApprovalDto } from '@aidyagent/shared-types';
+import type {
+  BrowserLiveViewProps,
+  WaitingApprovalDto,
+} from '@aidyagent/shared-types';
+
+vi.mock('./browser/BrowserLiveView', () => ({
+  BrowserLiveView: (props: BrowserLiveViewProps) => (
+    <button type="button" onClick={() => void props.onDone?.()}>
+      Finish in {props.browserId}
+    </button>
+  ),
+}));
+
 import { ApprovalRequestCard } from './ApprovalRequestCard';
 
 const request: WaitingApprovalDto = {
@@ -41,6 +53,39 @@ describe('ApprovalRequestCard', () => {
       fireEvent.click(button);
       expect(onAnswer).toHaveBeenLastCalledWith('r1', decision);
     }
+  });
+
+  it('opens the browser for a step the person has to do there', async () => {
+    const onAnswer = vi.fn(async () => {});
+    const { alwaysLabel: _none, ...held } = request;
+    render(() => (
+      <ApprovalRequestCard
+        request={{
+          ...held,
+          title: 'Do a step in the browser yourself',
+          details: '> Sign in to the shop',
+          browserId: 'chat:s1',
+          confirmation: {
+            service: 'Playwright',
+            question: '',
+            options: [{ value: 'done', label: "I'm done" }],
+          },
+        }}
+        onAnswer={onAnswer}
+      />
+    ));
+    // It's a request for help, not for permission.
+    expect(screen.queryByText(/Do you want to allow this/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open browser' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish in chat:s1' }));
+    expect(onAnswer).toHaveBeenLastCalledWith('r1', 'yes', 'done');
+
+    fireEvent.click(screen.getByRole('button', { name: "I'm done" }));
+    expect(onAnswer).toHaveBeenLastCalledWith('r1', 'yes', 'done');
+    const no = screen.getByRole('button', { name: "I won't do this" });
+    await waitFor(() => expect(no).not.toBeDisabled());
+    fireEvent.click(no);
+    expect(onAnswer).toHaveBeenLastCalledWith('r1', 'no');
   });
 
   it("offers the service's own answers when it is the one asking", async () => {

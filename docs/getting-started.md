@@ -11,7 +11,7 @@ Aidy is a self-hosted AI agent platform: one server you run yourself, with a web
 
 ## 1. Install
 
-The installer provisions everything you need — a managed Node.js runtime (only if your system Node is too old), [ripgrep](https://github.com/BurntSushi/ripgrep), and the `@aidyagent/app` package itself.
+The installer provisions everything you need — a managed Node.js runtime (only if your system Node is too old), [ripgrep](https://github.com/BurntSushi/ripgrep), the `@aidyagent/app` package itself, and the [browser](./browser.md) agents use (about 200 MB; add `--skip-browser` to leave it out).
 
 **macOS / Linux / WSL:**
 

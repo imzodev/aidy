@@ -7,6 +7,7 @@ import {
   TOOL_APPROVAL_TTL_MS,
   TOOL_APPROVAL_UI_PREFIX,
   describeAllowRule,
+  isBrowserHandover,
   type RunDriver,
   type ToolApprovalClass,
   type ToolApprovalGrant,
@@ -372,6 +373,7 @@ const NATIVE_TITLES: Record<string, string> = {
  */
 export function describeCallTitle(toolName: string): string {
   if (isConnectorTool(toolName)) return describeConnectorCall(toolName);
+  if (isBrowserHandover(toolName)) return 'Do a step in the browser yourself';
   const words = bareToolName(toolName).replace(/[^A-Za-z0-9]+/g, ' ');
   return NATIVE_TITLES[toolName] ?? `Use ${words.trim()}`;
 }

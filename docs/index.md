@@ -31,6 +31,7 @@ New here? Start with [Getting Started](./getting-started.md).
 
 - [Channels](./channels.md) — WhatsApp and Discord, so agents can handle real conversations
 - [MCP Servers](./mcp-servers.md) — give agents tools from external MCP servers
+- [Browser](./browser.md) — agents use websites; watch them live and take over when a page needs you
 - [Addons](./addons/README.md) — build or install a mini-app inside Aidy, with its own [permission model](./addons/addon-permissions.md)
 
 ## Operating Aidy

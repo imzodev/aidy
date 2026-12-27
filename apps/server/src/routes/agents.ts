@@ -19,6 +19,7 @@ import type {
   ReasoningEffort,
 } from '@aidyagent/shared-types';
 import type { AgentPersonalityService } from '../agents/personality-service';
+import type { BrowserService } from '../browser/service';
 import { PERSONALITY_FILES } from '../agents/personality-service';
 
 const isAllowRules = (value: unknown): value is string[] =>
@@ -61,14 +62,21 @@ export type AgentRoutesOptions = {
   getProviders?: () => AppProviderConfig[];
   /** Custom .glb avatars; the upload routes are off without it. */
   avatarStore?: AgentAvatarStore;
+  /** The agents' browsers, whose sign-ins are deleted with the agent. */
+  browsers?: Pick<BrowserService, 'forget'>;
 };
 
 export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
   app,
   options,
 ) => {
-  const { agentRegistry, personalityService, authMiddleware, avatarStore } =
-    options;
+  const {
+    agentRegistry,
+    personalityService,
+    authMiddleware,
+    avatarStore,
+    browsers,
+  } = options;
 
   app.addHook(
     'preHandler',
@@ -187,6 +195,12 @@ export const agentRoutes: FastifyPluginAsync<AgentRoutesOptions> = async (
     }
     await personalityService?.deleteWorkspace(agentId).catch(() => {});
     await avatarStore?.remove(agentId).catch(() => {});
+    await browsers?.forget(agentId).catch((err: unknown) => {
+      request.log.warn(
+        { err, agentId },
+        "Could not delete the agent's browser",
+      );
+    });
     return { deleted };
   });
 

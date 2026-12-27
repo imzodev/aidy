@@ -8,6 +8,8 @@ import {
   APPROVAL_REQUEST_TTL_MS,
   APPROVAL_REQUESTS_PER_CHAT_MAX,
   allowRuleListFor,
+  browserIdFor,
+  isBrowserHandover,
   type ApprovalAnswerInput,
   type ApprovalAnswerResult,
   type ApprovalDecision,
@@ -78,6 +80,8 @@ export type ApprovalServiceDeps = {
   recordToolAudit?: (entry: ToolAuditInput) => void;
   /** Called when the list of waiting requests changes. */
   onChange?: () => void;
+  /** Called when the owner won't do what a chat asked for in the browser. */
+  onHandoverRefused?: (chatId: string) => void;
   logger: ReturnType<typeof createLogger>;
 };
 
@@ -574,6 +578,9 @@ export class ApprovalService {
     const approved = request.status === 'approved' && !changed;
     // Marked before it runs, so a restart from here on can't run it twice.
     if (!(await store.start(request.id))) return;
+    if (!approved && isBrowserHandover(payload.call.name)) {
+      this.deps.onHandoverRefused?.(sessionId);
+    }
     if (!(await sessions.getSession(sessionId))) {
       if (approved) {
         await this.reportFailure(request, payload, 'its chat no longer exists');
@@ -772,6 +779,15 @@ export class ApprovalService {
               question: payload.confirmation.question,
               options: payload.confirmation.options,
             },
+          }),
+          ...(isBrowserHandover(payload.call.name) && {
+            browserId: browserIdFor({
+              agentId: payload.agentId,
+              sessionId: payload.sessionId,
+              guest: payload.startedBy.driver === 'customer_chat',
+              // Those can't ask: nothing of them may be stored.
+              privateChat: false,
+            }),
           }),
           createdAt: request.createdAt,
           expiresAt: request.expiresAt,

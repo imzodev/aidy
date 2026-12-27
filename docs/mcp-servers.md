@@ -19,7 +19,7 @@ These ship preinstalled — reconciled into every install on startup:
 | GitHub              | http      | `${GITHUB_PERSONAL_ACCESS_TOKEN}` | PAT with `repo` + `read:user` scopes                                        |
 | Sequential Thinking | stdio     | none                              | Step-by-step reasoning                                                      |
 | Time                | stdio     | none                              | Time + timezone conversion                                                  |
-| Playwright Browser  | stdio     | none                              | Microsoft-maintained browser automation                                     |
+| Playwright Browser  | stdio     | none                              | Websites, run by Aidy itself; see [Browser](./browser.md)                   |
 | Context7 Docs       | http      | optional                          | Free tier works without a key; `${CONTEXT7_API_KEY}` for higher rate limits |
 | Brave Search        | stdio     | `${BRAVE_API_KEY}`                | Free tier (~2000 req/month)                                                 |
 | Tavily Search       | stdio     | `${TAVILY_API_KEY}`               | Free tier                                                                   |

@@ -1,9 +1,10 @@
 import { For, Show, createSignal } from 'solid-js';
-import { ShieldCheck } from 'lucide-solid';
+import { Hand, ShieldCheck } from 'lucide-solid';
 import type {
   ApprovalDecision,
   ApprovalRequestCardProps,
 } from '@aidyagent/shared-types';
+import { BrowserDialog } from './browser/BrowserDialog';
 
 const buttonClass =
   'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
@@ -16,6 +17,8 @@ const buttonClass =
 export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
   const [answering, setAnswering] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  // Set while the person does what the agent asked for in its browser.
+  const [openBrowser, setOpenBrowser] = createSignal<string | null>(null);
 
   const answer = async (decision: ApprovalDecision, option?: string) => {
     setAnswering(true);
@@ -38,7 +41,14 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
       class="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 shadow-sm"
     >
       <div class="flex items-start gap-2.5">
-        <ShieldCheck class="mt-0.5 w-5 h-5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+        <Show
+          when={props.request.browserId}
+          fallback={
+            <ShieldCheck class="mt-0.5 w-5 h-5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+          }
+        >
+          <Hand class="mt-0.5 w-5 h-5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+        </Show>
         <div class="min-w-0 flex-1">
           <p class="text-sm font-medium text-text-primary break-words">
             {props.request.title}
@@ -56,7 +66,7 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
           {props.request.details}
         </pre>
       </Show>
-      <Show when={props.request.confirmation}>
+      <Show when={!props.request.browserId && props.request.confirmation}>
         {(asked) => (
           <p class="mt-2 text-sm text-text-primary break-words">
             <span class="font-medium">{asked().service} asks:</span>{' '}
@@ -65,6 +75,32 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
         )}
       </Show>
       <div class="mt-2.5 flex flex-wrap items-center gap-2">
+        <Show when={props.request.browserId}>
+          {(browserId) => (
+            <>
+              <button
+                type="button"
+                disabled={answering()}
+                onClick={() => setOpenBrowser(browserId())}
+                class={`${buttonClass} bg-primary hover:bg-primary-hover text-white`}
+              >
+                Open browser
+              </button>
+              <BrowserDialog
+                browserId={openBrowser()}
+                title={`${props.request.agentName}'s browser`}
+                onDone={() =>
+                  props.onAnswer(
+                    props.request.id,
+                    'yes',
+                    props.request.confirmation?.options[0]?.value,
+                  )
+                }
+                onClose={() => setOpenBrowser(null)}
+              />
+            </>
+          )}
+        </Show>
         <Show
           when={props.request.confirmation}
           fallback={
@@ -86,7 +122,7 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
                   disabled={answering()}
                   onClick={() => void answer('yes', option.value)}
                   class={`${buttonClass} text-left break-words min-w-0 ${
-                    index() === 0
+                    index() === 0 && !props.request.browserId
                       ? 'bg-primary hover:bg-primary-hover text-white'
                       : 'bg-fill hover:bg-fill-strong text-text-primary'
                   }`}
@@ -103,7 +139,7 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
           onClick={() => void answer('no')}
           class={`${buttonClass} bg-fill hover:bg-fill-strong text-text-primary`}
         >
-          Deny
+          {props.request.browserId ? "I won't do this" : 'Deny'}
         </button>
         <Show when={props.request.alwaysLabel}>
           {(label) => (

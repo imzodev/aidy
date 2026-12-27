@@ -17,7 +17,9 @@ param(
     # Specific @aidyagent/app version to install; empty = latest.
     [string]$Version = "",
     # Tools directory (managed Node + ripgrep).
-    [string]$InstallDir = "$env:LOCALAPPDATA\aidy"
+    [string]$InstallDir = "$env:LOCALAPPDATA\aidy",
+    # Don't download the browser agents use (about 200 MB).
+    [switch]$SkipBrowser
 )
 
 $ErrorActionPreference = "Stop"
@@ -420,6 +422,31 @@ function Install-Aidy {
 }
 
 # ============================================================================
+# Browser (Chromium)
+# ============================================================================
+# The browser agents use. Aidy also downloads it by itself when it's first
+# needed, so nothing here is fatal.
+
+function Install-Browser {
+    if ($SkipBrowser) {
+        Log-Info "Skipping the browser. Install it later with 'aidy browser install'."
+        return
+    }
+    Log-Info "Installing the browser agents use..."
+    $installed = $false
+    try {
+        & $script:AidyCmd browser install | Out-Host
+        $installed = $LASTEXITCODE -eq 0
+    } catch { }
+    if ($installed) {
+        Log-Success "browser installed"
+    } else {
+        Log-Warn "Could not install the browser; everything else works without it"
+        Log-Info "Try again later with 'aidy browser install'"
+    }
+}
+
+# ============================================================================
 # Bootstrap Admin Token
 # ============================================================================
 
@@ -545,6 +572,8 @@ if ([string]::IsNullOrWhiteSpace($script:AidyCmd)) {
     Log-Error "Open a new terminal and run 'aidy start'."
     exit 1
 }
+
+Install-Browser
 
 # Ensure JWT secret + generate bootstrap-admin token (idempotent).
 $script:JwtSecret = Get-JwtSecret

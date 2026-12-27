@@ -40,7 +40,7 @@ You get persistent sessions with token-by-token streaming, a real cron and event
 
 ## Quick start
 
-The fastest way to run Aidy — no git clone, no build step. The installer provisions a managed Node.js 22 runtime (only if your system Node is too old for `node:sqlite`), installs ripgrep, pulls the prebuilt `@aidyagent/app` from npm, generates a bootstrap admin token, and opens your browser to the login screen with the token pre-filled.
+The fastest way to run Aidy — no git clone, no build step. The installer provisions a managed Node.js 22 runtime (only if your system Node is too old for `node:sqlite`), installs ripgrep, pulls the prebuilt `@aidyagent/app` from npm, downloads the browser agents use, generates a bootstrap admin token, and opens your browser to the login screen with the token pre-filled.
 
 **macOS / Linux / WSL:**
 
@@ -308,7 +308,7 @@ The following MCP servers ship preinstalled (reconciled into every install on st
 | GitHub              | http      | `${GITHUB_PERSONAL_ACCESS_TOKEN}` | [PAT](https://github.com/settings/tokens) with `repo` + `read:user` scopes                                                              |
 | Sequential Thinking | stdio     | none                              | step-by-step reasoning                                                                                                                  |
 | Time                | stdio     | none                              | time + timezone conversion (`@guanxiong/mcp-server-time`)                                                                               |
-| Playwright Browser  | stdio     | none                              | Microsoft-maintained browser automation                                                                                                 |
+| Playwright Browser  | stdio     | none                              | Websites, run by Aidy itself, with a live view to watch and take over; see [Browser](./docs/browser.md)                                 |
 | Context7 Docs       | http      | optional                          | [free tier](https://context7.com/dashboard) works without a key; higher rate limits with `${CONTEXT7_API_KEY}`                          |
 | Brave Search        | stdio     | `${BRAVE_API_KEY}`                | [free tier](https://brave.com/search/api/) (~2000 req/month)                                                                            |
 | Tavily Search       | stdio     | `${TAVILY_API_KEY}`               | [free tier](https://tavily.com/)                                                                                                        |

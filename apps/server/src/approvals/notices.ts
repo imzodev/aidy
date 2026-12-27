@@ -41,13 +41,33 @@ export const heldAnswer = (
   held: Extract<HoldResult, { ok: true }>,
   startedBy: RunStarter,
   sessionId: string,
+  notice = heldNotice,
 ): HeldCallAnswer => ({
   ok: true,
-  content: heldNotice(held.code, startedBy, sessionId),
+  content: notice(held.code, startedBy, sessionId),
   // The owner is in this very chat: the question is the reply.
   ...(startedBy.driver === 'owner_chat' &&
     startedBy.sessionId === sessionId && { endRunWith: held.question }),
 });
+
+/** For an agent that asked the person to do something in its browser. */
+export const handoverNotice = (
+  code: number,
+  startedBy: RunStarter,
+  sessionId: string,
+): string => {
+  const wait = `WAITING: the owner has been asked to do this in the browser (request ${code}). Don't use the browser meanwhile and don't ask again; you get to continue by yourself once they are done.`;
+  if (startedBy.sessionId !== sessionId) {
+    return `${wait} Finish what doesn't depend on it and report that this step is waiting.`;
+  }
+  if (startedBy.driver === 'web') {
+    return `${wait} Say briefly what they have to do: the buttons for it are shown above the message box.`;
+  }
+  if (startedBy.driver === 'customer_chat') {
+    return `${wait} Tell the person, in their language, that you need a moment and will write back here. Don't mention the browser.`;
+  }
+  return `${wait} Go on with what doesn't depend on it and say in your answer that this is waiting.`;
+};
 
 export const CONFIRM_NOT_IN_PRIVATE_CHAT = `${NOT_RUN} the service wants the person to confirm this first, which isn't possible in a private chat. ${DONT_WORK_AROUND} Suggest doing it in a normal chat.`;
 

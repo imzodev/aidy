@@ -51,6 +51,7 @@ import { AgentsPage } from './components/pages/AgentsPage';
 import { MemoriesPage } from './components/pages/MemoriesPage';
 import { SkillsPage } from './components/pages/SkillsPage';
 import { McpsPage } from './components/pages/McpsPage';
+import { BrowserPage } from './components/pages/BrowserPage';
 import { LogsPage } from './components/pages/LogsPage';
 import { UsagePage } from './components/pages/UsagePage';
 import { BackupsPage } from './components/pages/BackupsPage';
@@ -86,6 +87,7 @@ import { UiCard } from './components/ui-tree/UiCard';
 import { AppFrame } from './components/ui-tree/AppFrame';
 import { PausedRunNotice } from './components/PausedRunNotice';
 import { ChatApprovals } from './components/ChatApprovals';
+import { ChatBrowserButton } from './components/browser/ChatBrowserButton';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
 import {
   CommandPalette,
@@ -1231,6 +1233,7 @@ function AppContent(props: AppContentProps) {
     pulses: 'Pulses',
     workflows: 'Workflows',
     'workflow-detail': 'Workflow',
+    browser: 'Browser',
     channels: 'Channels',
     webhooks: 'Webhooks',
     agents: 'Agents',
@@ -1456,6 +1459,9 @@ function AppContent(props: AppContentProps) {
                 </button>
               </Show>
 
+              <ChatBrowserButton
+                sessionId={view() === 'chat' ? selectedSessionId() : undefined}
+              />
               <DesktopStatusBar />
               <ConnectionStatus />
               <PresenceIndicator class="hidden md:flex" />
@@ -1549,6 +1555,10 @@ function AppContent(props: AppContentProps) {
 
         <Show when={view() === 'mcps'}>
           <McpsPage />
+        </Show>
+
+        <Show when={view() === 'browser'}>
+          <BrowserPage />
         </Show>
 
         <Show when={view() === 'logs'}>

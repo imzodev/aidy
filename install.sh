@@ -35,6 +35,7 @@ NPM_PKG="@aidyagent/app"
 # Options
 VERSION=""            # empty = @latest; else install @aidyagent/app@$VERSION
 NON_INTERACTIVE=false
+SKIP_BROWSER=false
 
 # State
 NODE_PROVISIONED=false
@@ -54,6 +55,10 @@ while [[ $# -gt 0 ]]; do
             NON_INTERACTIVE=true
             shift
             ;;
+        --skip-browser)
+            SKIP_BROWSER=true
+            shift
+            ;;
         --help|-Help)
             echo "Usage: curl -fsSL https://aidyagent.app/install.sh | bash [options]"
             echo ""
@@ -61,6 +66,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --dir <path>       Data/home directory (default: ~/.aidy)"
             echo "  --version <x.y.z>  Install a specific @aidyagent/app version (default: latest)"
             echo "  --non-interactive  Run without interactive prompts"
+            echo "  --skip-browser     Don't download the browser agents use (about 200 MB)"
             exit 0
             ;;
         *)
@@ -581,6 +587,27 @@ install_aidy() {
 }
 
 # ============================================================================
+# Browser (Chromium)
+# ============================================================================
+# The browser agents use. Aidy downloads it by itself when it's first needed,
+# but on Linux it also needs system libraries, which only a person can install.
+
+install_browser() {
+    if [ "$SKIP_BROWSER" = true ]; then
+        log_info "Skipping the browser. Install it later with 'aidy browser install'."
+        return 0
+    fi
+    log_info "Installing the browser agents use..."
+    # Its input would be the rest of this script when piped into bash.
+    if "$link_dir_global/aidy" browser install </dev/null; then
+        log_success "browser installed"
+    else
+        log_warn "Could not install the browser; everything else works without it"
+        log_info "Try again later with 'aidy browser install'"
+    fi
+}
+
+# ============================================================================
 # Bootstrap Admin Token
 # ============================================================================
 
@@ -672,6 +699,7 @@ main() {
     check_uv
     check_git
     install_aidy
+    install_browser
 
     # Ensure JWT secret + generate bootstrap-admin token (idempotent).
     export WS_TOKEN_SECRET

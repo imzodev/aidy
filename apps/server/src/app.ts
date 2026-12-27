@@ -57,6 +57,7 @@ import { logRoutes } from './routes/logs';
 import { toolAuditRoutes } from './routes/tool-audit';
 import { approvalRoutes } from './routes/approvals';
 import { createMcpRoutesPlugin } from './routes/mcp';
+import { browserLiveRoute, browserRoutes } from './routes/browsers';
 import { addonRoutes } from './routes/addons';
 import { addonProxyRoutes } from './addons/proxy-routes';
 import { backupRoutes } from './backups/routes';
@@ -95,6 +96,7 @@ import {
   createRecurringTasksService,
 } from './recurring';
 import { createMcpClientService } from './mcp/client';
+import { BrowserService } from './browser/service';
 import { EnvPlaceholderResolver } from './mcp/placeholder-resolver';
 import { DbMcpOAuthStore, McpOAuthService, usesOAuth } from './mcp/oauth';
 import { AIDY_MICROSOFT_APP_ID, MicrosoftAccounts } from './microsoft/accounts';
@@ -118,7 +120,9 @@ import { websocketGatewayPlugin, type WebSocketGateway } from './websocket';
 import {
   GITHUB_TOKEN_SECRET,
   APPROVALS_UPDATED_EVENT,
+  BROWSERS_UPDATED_EVENT,
   WORKFLOW_UPDATED_EVENT,
+  isAidyBrowser,
   type AudioClip,
   type WorkflowUpdatedPayload,
 } from '@aidyagent/shared-types';
@@ -334,6 +338,11 @@ export async function buildApp() {
     });
   }
 
+  // Create workspace service before sessionService so it can be injected into builtin tools
+  const workspaceService = createWorkspaceService({
+    baseDir: env.WORKSPACE_BASE_DIR,
+  });
+
   // Create MCP client service (before sessionService so it can be injected)
   const mcpResolver = new EnvPlaceholderResolver(process.env, () =>
     configService.getMcpSecrets(),
@@ -361,8 +370,37 @@ export async function buildApp() {
         sharedClientId: env.AIDY_MICROSOFT_CLIENT_ID || AIDY_MICROSOFT_APP_ID,
       })
     : undefined;
+  const agentsWithBrowser = () => {
+    const ids = new Set(
+      configService
+        .getMcpServers()
+        .filter(isAidyBrowser)
+        .map((server) => server.id),
+    );
+    return agentRegistry
+      .listAgents()
+      .filter(({ id }) =>
+        agentRegistry.getMcpServers(id).some((ref) => ids.has(ref.id)),
+      );
+  };
+  const browserService = new BrowserService({
+    dataDir: path.join(env.AIDY_HOME, 'browsers'),
+    workspacePath: (agentId) => workspaceService.getWorkspacePath(agentId),
+    listAgents: agentsWithBrowser,
+    agentName: (agentId) => agentRegistry.getAgent(agentId)?.name ?? agentId,
+    getTimezone: () => configService.getConfig().defaults.timezone ?? 'UTC',
+    onChange: () =>
+      wsGateway?.connectionManager.broadcastAuthenticated({
+        id: randomUUID(),
+        type: BROWSERS_UPDATED_EVENT,
+        timestamp: new Date().toISOString(),
+        payload: {},
+      }),
+    logger: createLogger('Browser'),
+  });
   const mcpService = createMcpClientService({
     logger: pinoLog,
+    browser: browserService,
     resolver: mcpResolver,
     oauth: mcpOAuth,
     openMicrosoft:
@@ -371,11 +409,6 @@ export async function buildApp() {
         accounts: microsoftAccounts,
         getTimezone: () => configService.getConfig().defaults.timezone ?? 'UTC',
       }),
-  });
-
-  // Create workspace service before sessionService so it can be injected into builtin tools
-  const workspaceService = createWorkspaceService({
-    baseDir: env.WORKSPACE_BASE_DIR,
   });
 
   const personalityService = createAgentPersonalityService({
@@ -772,6 +805,7 @@ export async function buildApp() {
           timestamp: new Date().toISOString(),
           payload: {},
         }),
+      onHandoverRefused: (chatId) => browserService.stopWaiting(chatId),
       logger: createLogger('Approvals'),
     });
   }
@@ -945,6 +979,7 @@ export async function buildApp() {
   const authMiddleware = new AuthMiddleware(wsConfig);
 
   await app.register(healthRoutes);
+  await app.register(browserLiveRoute, { browsers: browserService });
 
   // All REST routes share the `/api` prefix. Wrapping them in a Fastify
   // scope with `prefix: '/api'` means each route file can use bare paths
@@ -1068,6 +1103,7 @@ export async function buildApp() {
         authMiddleware,
         getProviders: () => services.config.getConfig().providers,
         avatarStore: new AgentAvatarStore(path.join(env.AIDY_HOME, 'avatars')),
+        browsers: browserService,
       });
 
       // Register skill routes
@@ -1378,6 +1414,11 @@ export async function buildApp() {
         }),
       );
 
+      await api.register(browserRoutes, {
+        authMiddleware,
+        browsers: browserService,
+      });
+
       // Register channel routes
       await api.register(channelRoutes, {
         channelRegistry: services.channels,
@@ -1658,6 +1699,7 @@ export async function buildApp() {
   app.addHook('onClose', async () => {
     memoryLearning?.stop();
     approvalService?.stop();
+    await browserService.stop();
     await lspService.stopAll();
     await bootstrapAdmin?.stopAutoRenew();
     await backupJobs?.dispose();

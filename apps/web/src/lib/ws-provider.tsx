@@ -38,7 +38,7 @@ type WebSocketContextValue = {
 
 const WebSocketContext = createContext<WebSocketContextValue>();
 
-function resolveBaseUrl(): string {
+export function resolveBaseUrl(): string {
   // Single source of truth for the WS endpoint. Empty/unset means
   // same-origin in dev mode (Vite proxies /ws) or --integrated mode
   // (server serves the built bundle same-origin). The browser requires
