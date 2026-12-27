@@ -39,6 +39,8 @@ export type UiNode =
       summary?: string;
       approveLabel?: string;
       rejectLabel?: string;
+      /** Shows a third button that approves with `always: true`. */
+      alwaysLabel?: string;
       allowComment?: boolean;
     }
   | {
@@ -127,6 +129,7 @@ const nodeSchema: z.ZodType<UiNode> = z.lazy(() =>
       summary: text.optional(),
       approveLabel: z.string().max(60).optional(),
       rejectLabel: z.string().max(60).optional(),
+      alwaysLabel: z.string().max(120).optional(),
       allowComment: z.boolean().optional(),
     }),
     z.object({

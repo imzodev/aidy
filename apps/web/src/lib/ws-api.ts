@@ -212,6 +212,7 @@ export async function submitMessage(
           ? { reasoningEffort: input.reasoningEffort }
           : {}),
         ...(input.planMode ? { planMode: true } : {}),
+        ...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
         ...(input.attachmentIds?.length
           ? { attachmentIds: input.attachmentIds }
           : {}),
@@ -290,6 +291,7 @@ export async function submitMessageStreaming(
           ? { reasoningEffort: input.reasoningEffort }
           : {}),
         ...(input.planMode ? { planMode: true } : {}),
+        ...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
         ...(input.attachmentIds?.length
           ? { attachmentIds: input.attachmentIds }
           : {}),

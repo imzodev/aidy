@@ -854,6 +854,43 @@ describe('AgentRegistry', () => {
     });
   });
 
+  describe('addToolAllowRule', () => {
+    const setup = (toolApproval?: Agent['toolApproval']) => {
+      const registry = new AgentRegistry();
+      registry.replaceAll([
+        {
+          id: 'agent1',
+          name: 'Agent 1',
+          enabled: true,
+          systemPrompt: 'Prompt',
+          model: 'openai/gpt-4o-mini',
+          version: 1,
+          ...(toolApproval && { toolApproval }),
+        },
+      ]);
+      return registry;
+    };
+
+    it('adds a rule once and keeps the other settings', () => {
+      const registry = setup({ unattended: 'deny', allow: ['browser'] });
+      expect(registry.addToolAllowRule('agent1', 'git_push')).toBe(true);
+      expect(registry.addToolAllowRule('agent1', 'git_push')).toBe(true);
+      expect(registry.getAgent('agent1')?.toolApproval).toEqual({
+        unattended: 'deny',
+        allow: ['browser', 'git_push'],
+      });
+    });
+
+    it('refuses an unknown agent, a long rule and one rule too many', () => {
+      const registry = setup({
+        allow: Array.from({ length: 100 }, (_, i) => `tool_${i}`),
+      });
+      expect(registry.addToolAllowRule('ghost', 'git_push')).toBe(false);
+      expect(registry.addToolAllowRule('agent1', 'git_push')).toBe(false);
+      expect(setup().addToolAllowRule('agent1', 'x'.repeat(301))).toBe(false);
+    });
+  });
+
   describe('updateAgentIdentity', () => {
     let configPath: string;
 

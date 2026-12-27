@@ -101,6 +101,7 @@ import {
   clampReasoningEffort,
   resolveReasoningSupport,
   type ReasoningEffort,
+  type ToolApprovalMode,
 } from '@aidyagent/shared-types';
 import {
   getSessionReasoningEffort,
@@ -1010,6 +1011,9 @@ function AppContent(props: AppContentProps) {
           ? { reasoningEffort: thinkingPicker()?.value }
           : {}),
         ...(planModes()[sessionId] ? { planMode: true } : {}),
+        ...(approvalModes()[sessionId] && {
+          approvalMode: approvalModes()[sessionId],
+        }),
         ...(attachmentIds?.length ? { attachmentIds } : {}),
       });
 
@@ -1042,6 +1046,27 @@ function AppContent(props: AppContentProps) {
     if (!sessionId || isActiveSessionPrivate()) return undefined;
     const on = planModes()[sessionId] === true;
     return { on, onToggle: () => setPlanMode(!on) };
+  };
+  // Manual/auto approval of risky tools per conversation, once the person
+  // flips it; until then the agent's own setting applies.
+  const [approvalModes, setApprovalModes] = createSignal<
+    Record<string, ToolApprovalMode>
+  >({});
+  const approvalModeToggle = () => {
+    const sessionId = selectedSessionId();
+    if (!sessionId) return undefined;
+    const agentMode =
+      agents().find((a) => a.id === effectiveAgentId())?.toolApproval
+        ?.attended ?? 'ask';
+    const on = (approvalModes()[sessionId] ?? agentMode) === 'allow';
+    return {
+      on,
+      onToggle: () =>
+        setApprovalModes((prev) => ({
+          ...prev,
+          [sessionId]: on ? 'ask' : 'allow',
+        })),
+    };
   };
   const [reasoningChoices, setReasoningChoices] = createSignal<
     Record<string, ReasoningEffort | 'auto'>
@@ -1720,6 +1745,7 @@ function AppContent(props: AppContentProps) {
                 attachmentsDisabled={isActiveSessionPrivate()}
                 thinking={thinkingPicker()}
                 planMode={planModeToggle()}
+                approvalMode={approvalModeToggle()}
               />
               <Show when={submitError()}>
                 <div class="absolute bottom-20 left-1/2 transform -translate-x-1/2 bg-red-500 text-white px-4 py-2 rounded-lg shadow-lg">

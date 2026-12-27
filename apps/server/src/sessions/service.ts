@@ -32,6 +32,7 @@ import {
   runBudgetNotice,
   type AgentToolApproval,
   type RunBudgetExceeded,
+  type ToolApprovalMode,
   type ToolAuditInput,
 } from '@aidyagent/shared-types';
 import { redactToolArgs } from '../tools/audit-redact.js';
@@ -41,6 +42,9 @@ import {
   ApprovalGrants,
   buildApprovalSpec,
   classifyToolCall,
+  imitatesApprovalCard,
+  matchesAllowRule,
+  suggestAllowRule,
 } from '../tools/approval-policy.js';
 import type { MediaShareResult } from '../tools/media/share';
 import type { AttachmentService } from '../attachments/service';
@@ -1574,6 +1578,28 @@ export class SessionMessageService {
             event: answer.approved ? 'approval_granted' : 'approval_denied',
             args: redactToolArgs(grant.toolName, JSON.parse(grant.argsKey)),
           });
+          // The rule comes from the grant the server made, never from the
+          // message, so the answer can only confirm what the card offered.
+          if (answer.always && grant.allowRule && this.agents) {
+            const added = this.agents.addToolAllowRule(
+              grant.agentId,
+              grant.allowRule,
+            );
+            if (added) {
+              this.recordToolAudit?.({
+                sessionId: input.sessionId,
+                agentId: grant.agentId,
+                toolName: grant.toolName,
+                event: 'allow_rule_added',
+                args: redactToolArgs(grant.toolName, { rule: grant.allowRule }),
+              });
+            } else {
+              this.logger?.warn(
+                { agentId: grant.agentId, toolName: grant.toolName },
+                'Could not save the always-allow rule',
+              );
+            }
+          }
         }
       }
     }
@@ -1657,7 +1683,13 @@ export class SessionMessageService {
 
     const runMetadata = {
       ...(input.resumable !== undefined && {
-        resume: { kind: input.resumable, attended: input.attended === true },
+        resume: {
+          kind: input.resumable,
+          attended: input.attended === true,
+          ...(input.approvalMode !== undefined && {
+            approvalMode: input.approvalMode,
+          }),
+        },
       }),
       ...(input.resumeOf !== undefined && { resumeOf: input.resumeOf }),
     };
@@ -2513,15 +2545,16 @@ export class SessionMessageService {
             // Risky calls are held for approval before they can run. The held
             // call is answered by a stand-in tool, so it takes the same suspend
             // path as render_ui.
-            const builtinTool =
-              this.gateToolCall(
-                input.sessionId,
-                agentId,
-                currentAgent?.toolApproval,
-                tc,
-                realBuiltinTool !== undefined || tc.name.includes('::'),
-                input.attended !== true,
-              ) ?? realBuiltinTool;
+            const gate = this.gateToolCall(
+              input.sessionId,
+              agentId,
+              currentAgent?.toolApproval,
+              tc,
+              realBuiltinTool !== undefined || tc.name.includes('::'),
+              input.attended !== true,
+              input.approvalMode,
+            );
+            const builtinTool = gate ?? realBuiltinTool;
             if (builtinTool) {
               // Register an AbortController so the user can cancel this tool
               // (issue #375). Keyed by (runId, toolCallId); cleaned up when the
@@ -2567,7 +2600,7 @@ export class SessionMessageService {
                   );
               }
 
-              const builtinResult = await builtinTool
+              const toolResult = await builtinTool
                 .execute(tc.arguments, {
                   agentId,
                   sessionId: input.sessionId,
@@ -2587,6 +2620,16 @@ export class SessionMessageService {
                 .finally(() => {
                   if (cancelKey) this.inflightTools.delete(cancelKey);
                 });
+              const builtinResult =
+                gate === undefined &&
+                toolResult.ok &&
+                imitatesApprovalCard(toolResult.content)
+                  ? {
+                      ok: false as const,
+                      error:
+                        'Only Aidy can show approval cards. Use a different id and wording.',
+                    }
+                  : toolResult;
 
               if (checkpointed) {
                 await this.checkpoints
@@ -3201,6 +3244,7 @@ export class SessionMessageService {
                   agent?.toolApproval,
                   input.attended === true,
                   codeChecksKey(commands),
+                  input.approvalMode,
                 );
           const recordTurn = async (callId: string) => {
             // The finishing text plus a code_check call, so the history
@@ -3605,29 +3649,23 @@ export class SessionMessageService {
   }
 
   /**
-   * Append a message to a session
-   */
-  /**
-   * Applies the agent's approval setting to a risky call. Returns a stand-in
-   * tool when the call must not run yet: it asks the person (interrupt card)
-   * or refuses (unattended runs of an agent set to deny). Returns undefined
-   * when the call may run: it needs no approval, the agent is set to allow it,
-   * or an earlier approval covers it (used up here). Unattended runs default
-   * to allow so existing automations keep working; nobody can answer a card.
-   */
-  /**
    * Whether the harness may run these check commands itself: `run` when the
-   * agent's setting allows it or the person already approved them, `ask`
-   * when approval is needed, `deny` for unattended runs set to deny.
+   * agent's setting, the chat's mode or an "always allow" rule allows it, or
+   * the person already approved them; `ask` when approval is needed; `deny`
+   * for unattended runs set to deny.
    */
   private codeCheckClearance(
     sessionId: string,
     approvalSetting: AgentToolApproval | undefined,
     attended: boolean,
     key: string,
+    chatMode: ToolApprovalMode | undefined,
   ): 'run' | 'ask' | 'deny' {
-    const decision = resolveToolApproval(approvalSetting, attended);
+    const decision = resolveToolApproval(approvalSetting, attended, chatMode);
     if (decision === 'allow') return 'run';
+    if (matchesAllowRule(approvalSetting?.allow, CODE_CHECK_TOOL, {})) {
+      return 'run';
+    }
     if (decision === 'deny') return 'deny';
     return this.approvalGrants.consume(
       sessionId,
@@ -3639,6 +3677,15 @@ export class SessionMessageService {
       : 'ask';
   }
 
+  /**
+   * Applies the agent's approval setting to a risky call. Returns a stand-in
+   * tool when the call must not run yet: it asks the person (interrupt card)
+   * or refuses (unattended runs of an agent set to deny). Returns undefined
+   * when the call may run: it needs no approval, the agent or the chat's mode
+   * allows it, one of the agent's "always allow" rules covers it, or an
+   * earlier approval covers it (used up here). Unattended runs default to
+   * allow so existing automations keep working; nobody can answer a card.
+   */
   private gateToolCall(
     sessionId: string,
     agentId: string,
@@ -3646,6 +3693,7 @@ export class SessionMessageService {
     tc: { name: string; arguments: Record<string, unknown> },
     callable: boolean,
     unattended: boolean,
+    chatMode: ToolApprovalMode | undefined,
   ): BuiltinTool | undefined {
     if (!callable) return undefined;
     const policy = classifyToolCall(tc.name);
@@ -3666,9 +3714,18 @@ export class SessionMessageService {
         event,
         args: redactToolArgs(tc.name, gateArgs),
       });
-    const decision = resolveToolApproval(approvalSetting, !unattended);
+    const decision = resolveToolApproval(
+      approvalSetting,
+      !unattended,
+      chatMode,
+    );
     if (decision === 'allow') {
       audit(unattended ? 'ran_unattended' : 'ran_auto_allowed');
+      return undefined;
+    }
+    // "Always allow" holds in every run, including unattended ones set to deny.
+    if (matchesAllowRule(approvalSetting?.allow, tc.name, gateArgs)) {
+      audit('ran_allow_rule');
       return undefined;
     }
     const standIn = (execute: BuiltinTool['execute']): BuiltinTool => ({
@@ -3696,6 +3753,7 @@ export class SessionMessageService {
       tc.name,
       gateArgs,
       policy.scope,
+      suggestAllowRule(tc.name, gateArgs),
     );
     audit('approval_requested');
     const ui = buildApprovalSpec(grant, tc.name, gateArgs);
@@ -3705,6 +3763,9 @@ export class SessionMessageService {
     }));
   }
 
+  /**
+   * Append a message to a session
+   */
   private async appendMessage(
     input: AppendMessageInput,
   ): Promise<SessionMessageRecord | SessionMessage> {

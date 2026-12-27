@@ -38,6 +38,12 @@ export type SubmitMessageInput = {
    * ends by proposing a plan. Ignored unless `attended`.
    */
   planMode?: boolean;
+  /**
+   * Manual (`ask`) or auto (`allow`) approval of risky tools that the person
+   * picked for this chat; overrides the agent's setting. Ignored unless
+   * `attended`.
+   */
+  approvalMode?: import('@aidyagent/shared-types').ToolApprovalMode;
   /** Set when the message wasn't written by the person in the chat. */
   origin?: MessageOrigin;
   /**

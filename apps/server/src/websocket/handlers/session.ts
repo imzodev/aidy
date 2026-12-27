@@ -40,10 +40,21 @@ import {
   type SessionGetResponse,
   type SessionListResponse,
   type SessionDeleteResponse,
+  type ToolApprovalMode,
+  AGENT_ATTENDED_APPROVAL_VALUES,
   WS_ERROR_CODES,
   createWSMessage,
 } from '@aidyagent/shared-types';
 import type { Session, SessionMessage, SessionRun } from '@aidyagent/db';
+
+/** The chat's manual/auto choice, if the client sent a valid one. */
+function chatApprovalMode(
+  value: unknown,
+): { approvalMode: ToolApprovalMode } | Record<string, never> {
+  return (AGENT_ATTENDED_APPROVAL_VALUES as readonly unknown[]).includes(value)
+    ? { approvalMode: value as ToolApprovalMode }
+    : {};
+}
 
 // ============================================================================
 // Session Handler Class
@@ -534,6 +545,7 @@ export class SessionHandler {
         ...(resolvedProviderId != null && { providerId: resolvedProviderId }),
         ...(resolvedModelId != null && { modelId: resolvedModelId }),
         ...(request.payload.planMode === true && { planMode: true }),
+        ...chatApprovalMode(request.payload.approvalMode),
         ...(request.payload.reasoningEffort && {
           reasoningEffort: request.payload.reasoningEffort,
         }),
@@ -731,6 +743,7 @@ export class SessionHandler {
         ...(providerId != null && { providerId }),
         ...(modelId != null && { modelId }),
         ...(request.payload.planMode === true && { planMode: true }),
+        ...chatApprovalMode(request.payload.approvalMode),
         ...(request.payload.reasoningEffort && {
           reasoningEffort: request.payload.reasoningEffort,
         }),

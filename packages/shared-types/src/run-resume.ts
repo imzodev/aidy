@@ -8,6 +8,11 @@
  * from the last saved step.
  */
 
+import {
+  AGENT_ATTENDED_APPROVAL_VALUES,
+  type ToolApprovalMode,
+} from './tool-approval.js';
+
 /** Who started the run, which decides where the continued reply goes. */
 export const RUN_RESUME_KINDS = ['chat', 'channel'] as const;
 export type RunResumeKind = (typeof RUN_RESUME_KINDS)[number];
@@ -16,6 +21,8 @@ export type RunResumeInfo = {
   kind: RunResumeKind;
   /** Whether a person was watching the original run (approval cards). */
   attended: boolean;
+  /** The manual/auto choice of the chat, which the server doesn't store. */
+  approvalMode?: ToolApprovalMode;
 };
 
 /** Runs older than this when the server comes back are not continued. */
@@ -51,7 +58,13 @@ export function readRunResumeInfo(
   const kind = (value as { kind?: unknown }).kind;
   const attended = (value as { attended?: unknown }).attended;
   if (!RUN_RESUME_KINDS.some((k) => k === kind)) return undefined;
-  return { kind: kind as RunResumeKind, attended: attended === true };
+  const mode = (value as { approvalMode?: unknown }).approvalMode;
+  const approvalMode = AGENT_ATTENDED_APPROVAL_VALUES.find((m) => m === mode);
+  return {
+    kind: kind as RunResumeKind,
+    attended: attended === true,
+    ...(approvalMode !== undefined && { approvalMode }),
+  };
 }
 
 /**

@@ -99,6 +99,29 @@ Only models whose thinking control is documented show the setting, and each show
 
 Other families (MiMo, GLM, Kimi, Qwen, older MiniMax models) are left out until their parameters are confirmed; they're added in `REASONING_MODEL_RULES` (`packages/shared-types/src/reasoning.ts`).
 
+## Approving risky actions
+
+Some tools act outside the chat, so Aidy asks before they run: shell commands (`exec_run`), deleting files (`workspace_delete`), pushing to git (`git_push`), sending through a channel (`channel_send`), code checks, and clicking or typing in the browser. The chat shows a card with what would run and the buttons **Allow**, **Always allow …** and **Deny**.
+
+- **Allow** covers that one call. For the browser it covers clicking and typing for about 10 minutes, and for code checks the same commands for the rest of the chat.
+- **Always allow** saves a rule for that agent, and the button says exactly what it covers. A rule like `pnpm test *` covers commands that start with those words, but not ones that chain, pipe or redirect. Commands such as `rm`, `ssh` or `git push` only get a rule for the exact command. Browser tools that run code or upload files never get one.
+- **Rules apply to every run of the agent**, including background runs and chat channels, not only the chat where you added them. They are listed on the agent's page as **Always allowed**; click the × to be asked again.
+- **Auto** (the lightning button in the message box) runs risky tools without asking in that chat. It overrides the agent's setting until you reload the page.
+
+Two settings on the agent's page decide the rest: **Risky tools in chat** (ask first, or run without asking) and **In background runs** (run, or block). Background runs are pulses, tasks, workflows and messages from chat channels, where there is no card to answer. They run without asking unless you choose **Block**.
+
+The same settings are in the agent's config as `toolApproval`, and in `PATCH /api/agents/:id/tool-approval`:
+
+```json
+{
+  "toolApproval": {
+    "attended": "ask",
+    "unattended": "deny",
+    "allow": ["exec_run(pnpm test *)", "git_push"]
+  }
+}
+```
+
 ## Changing an agent's model
 
 On the Agents page, the model line in an agent's detail is a picker listing every enabled model of every enabled provider (the same list as the New Agent dialog). A model that is no longer available stays visible as "(unavailable)". The change is saved through `PATCH /api/agents/:id/model`, which only accepts an enabled model of a configured, enabled provider.

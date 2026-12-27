@@ -3,7 +3,9 @@ import { ArrowUp, ListPlus, Paperclip, X, Music } from 'lucide-solid';
 import { AgentPicker } from './AgentPicker';
 import { ThinkingPicker } from './ThinkingPicker';
 import { PlanModeToggle } from './PlanModeToggle';
+import { ApprovalModeToggle } from './ApprovalModeToggle';
 import type {
+  ApprovalModeToggleProps,
   PlanModeToggleProps,
   ThinkingPickerProps,
 } from '@aidyagent/shared-types';
@@ -41,6 +43,10 @@ type ChatComposerProps = {
   thinking?: Omit<ThinkingPickerProps, 'variant' | 'disabled'> | undefined;
   /** Plan mode switch; absent hides it. */
   planMode?: Omit<PlanModeToggleProps, 'variant' | 'disabled'> | undefined;
+  /** Manual/auto approval switch for risky tools; absent hides it. */
+  approvalMode?:
+    | Omit<ApprovalModeToggleProps, 'variant' | 'disabled'>
+    | undefined;
 };
 
 /** Mime prefixes accepted as chat attachments. */
@@ -305,6 +311,12 @@ export function ChatComposer(props: ChatComposerProps) {
               )}
             </Show>
 
+            <Show when={props.approvalMode}>
+              {(mode) => (
+                <ApprovalModeToggle {...mode()} disabled={inputDisabled()} />
+              )}
+            </Show>
+
             {attachButton('w-9 h-9')}
 
             <div class="flex-1 min-w-0">
@@ -361,6 +373,15 @@ export function ChatComposer(props: ChatComposerProps) {
             {(plan) => (
               <PlanModeToggle
                 {...plan()}
+                variant="icon"
+                disabled={inputDisabled()}
+              />
+            )}
+          </Show>
+          <Show when={props.approvalMode}>
+            {(mode) => (
+              <ApprovalModeToggle
+                {...mode()}
                 variant="icon"
                 disabled={inputDisabled()}
               />

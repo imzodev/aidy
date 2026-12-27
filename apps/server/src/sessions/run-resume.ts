@@ -110,6 +110,9 @@ async function continueRun(
     providerId: run.providerId,
     modelId: run.modelId,
     attended: info.attended,
+    ...(info.approvalMode !== undefined && {
+      approvalMode: info.approvalMode,
+    }),
     runId,
     resumeOf: run.id,
     onStreamEvent: (event) => {

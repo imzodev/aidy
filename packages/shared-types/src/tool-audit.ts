@@ -11,6 +11,10 @@ export const TOOL_AUDIT_EVENTS = [
   'ran_unattended',
   /** The agent is set to run risky tools without asking, in a chat. */
   'ran_auto_allowed',
+  /** Covered by one of the agent's "always allow" rules. */
+  'ran_allow_rule',
+  /** The person added an "always allow" rule from an approval card. */
+  'allow_rule_added',
   /** The agent is set to refuse risky tools in unattended runs. */
   'blocked',
 ] as const;

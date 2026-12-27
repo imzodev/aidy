@@ -28,6 +28,7 @@ import {
   ChevronUp,
   ChevronLeft,
   Trash2,
+  X,
 } from 'lucide-solid';
 import {
   listAgents,
@@ -66,8 +67,10 @@ import {
   REASONING_EFFORT_LABELS,
   MAX_FALLBACK_MODELS,
   REASONING_EFFORT_VALUES,
+  describeAllowRule,
   resolveReasoningSupport,
   type AgentIdentity,
+  type AgentToolApproval,
   type ReasoningEffort,
 } from '@aidyagent/shared-types';
 import {
@@ -537,16 +540,10 @@ export function AgentsPage(props: AgentsPageProps) {
   };
 
   const [approvalError, setApprovalError] = createSignal<string | null>(null);
-  const handleToolApprovalChange = async (
-    key: 'attended' | 'unattended',
-    value: string,
-  ) => {
-    const agent = selectedAgent();
-    if (!agent) return;
-    const next = { ...agent.toolApproval, [key]: value };
+  const saveToolApproval = async (agentId: string, next: AgentToolApproval) => {
     setApprovalError(null);
     try {
-      await updateAgentToolApproval(agent.id, next);
+      await updateAgentToolApproval(agentId, next);
       const response = await listAgents();
       setAgents(response.items);
       queryClient.setQueryData(['agents'], response);
@@ -555,6 +552,36 @@ export function AgentsPage(props: AgentsPageProps) {
         err instanceof Error ? err.message : "Couldn't save tool approval",
       );
     }
+  };
+  const handleToolApprovalChange = async (
+    key: 'attended' | 'unattended',
+    value: string,
+  ) => {
+    const agent = selectedAgent();
+    if (!agent) return;
+    // Leaving `allow` out keeps the rules on the server, including any a
+    // chat added since this page loaded.
+    const { allow: _allow, ...rest } = agent.toolApproval ?? {};
+    await saveToolApproval(agent.id, { ...rest, [key]: value });
+  };
+  const handleRemoveAllowRule = async (rule: string) => {
+    const agent = selectedAgent();
+    if (!agent) return;
+    // Rules may have been added from a chat since this page loaded.
+    let toolApproval: AgentToolApproval;
+    try {
+      const { items } = await listAgents();
+      toolApproval = items.find((a) => a.id === agent.id)?.toolApproval ?? {};
+    } catch (e) {
+      setApprovalError(
+        e instanceof Error ? e.message : 'Failed to remove the rule',
+      );
+      return;
+    }
+    await saveToolApproval(agent.id, {
+      ...toolApproval,
+      allow: (toolApproval.allow ?? []).filter((r) => r !== rule),
+    });
   };
 
   const [checksError, setChecksError] = createSignal<string | null>(null);
@@ -1061,6 +1088,40 @@ export function AgentsPage(props: AgentsPageProps) {
                     </span>
                   </Show>
                 </div>
+                {/* Calls picked "Always allow" on an approval card */}
+                <Show
+                  when={
+                    (selectedAgent()?.toolApproval?.allow?.length ?? 0) > 0 &&
+                    selectedAgent()?.toolApproval?.allow
+                  }
+                >
+                  {(allow) => (
+                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      <span class="font-medium">Always allowed:</span>
+                      <For each={allow()}>
+                        {(rule) => (
+                          <span
+                            class="inline-flex max-w-full items-center gap-1 rounded-full bg-gray-100 dark:bg-gray-700 py-0.5 pl-2 pr-1 font-mono"
+                            title={rule}
+                          >
+                            <span class="truncate">
+                              {describeAllowRule(rule)}
+                            </span>
+                            <button
+                              type="button"
+                              class="flex-shrink-0 rounded-full p-0.5 hover:bg-gray-200 dark:hover:bg-gray-600"
+                              aria-label={`Stop always allowing ${describeAllowRule(rule)}`}
+                              title="Ask again for this"
+                              onClick={() => void handleRemoveAllowRule(rule)}
+                            >
+                              <X size={12} />
+                            </button>
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </Show>
 
                 {/* Typecheck/lint (and tests) after code edits, before finishing */}
                 <Show when={selectedAgent()!.tools?.includes('code_edit')}>

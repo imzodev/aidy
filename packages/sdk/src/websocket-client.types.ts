@@ -193,6 +193,8 @@ export type MessageOptions = {
   reasoningEffort?: import('@aidyagent/shared-types').ReasoningEffort;
   /** Plan mode: read-only tools only, ending in a proposed plan. */
   planMode?: boolean;
+  /** Manual/auto approval of risky tools for this chat; absent = agent's. */
+  approvalMode?: import('@aidyagent/shared-types').ToolApprovalMode;
   /** Ids of previously-uploaded attachments to link to this message */
   attachmentIds?: string[];
   metadata?: Record<string, unknown>;

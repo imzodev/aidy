@@ -341,6 +341,8 @@ export const appAgentConfigSchema = z.object({
     .object({
       attended: z.enum(['ask', 'allow']).optional(),
       unattended: z.enum(['allow', 'deny']).optional(),
+      /** "Always allow" rules, e.g. `exec_run(pnpm test *)`. */
+      allow: z.array(z.string().min(1).max(300)).max(100).optional(),
     })
     .optional(),
   tools: z.array(z.string()).optional(),
