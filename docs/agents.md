@@ -119,6 +119,7 @@ What happens depends on who the agent is working for:
 
 - An agent that gets its work from another agent follows the rules of the chat where the work began. If that is a web chat, its request shows above the message box there.
 - In a customer's chat, creating or starting tasks, workflows, pulses and schedules, and changing agents, skills or addons, also asks. Otherwise a customer could have an action done by an automation that doesn't ask.
+- Cloning a repository (`git_clone`) asks every time in a customer's chat, because it can reach your private repositories.
 - Everything that is waiting is under **Approvals** in the sidebar, which appears when there is something to answer. You can answer there or by message; the first answer counts.
 
 The same settings are in the agent's config as `toolApproval`, and in `PATCH /api/agents/:id/tool-approval`:

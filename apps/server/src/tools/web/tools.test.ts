@@ -1,5 +1,13 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { webFetchTool } from './fetch';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Response } from 'undici';
+import type { fetchPublic } from '../../net/fetch';
+import { createWebFetchTool } from './fetch';
+
+const fetch = vi.fn<typeof fetchPublic>();
+const webFetchTool = createWebFetchTool(fetch);
+beforeEach(() => {
+  fetch.mockReset();
+});
 
 const mockCtx = { agentId: 'test-agent', sessionId: 'test-session' };
 
@@ -71,53 +79,24 @@ describe('web_fetch tool — input validation', () => {
     expect(String((result as { error: string }).error)).toMatch(/not allowed/i);
   });
 
-  it('rejects localhost (SSRF)', async () => {
-    const result = await webFetchTool.execute(
-      { url: 'http://localhost/admin' },
-      mockCtx,
-    );
+  it.each([
+    'http://localhost/admin',
+    'http://127.0.0.1:8080/',
+    'http://192.168.1.1/',
+    'http://10.0.0.1/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[::1]/',
+    'http://[::ffff:127.0.0.1]/',
+  ])('refuses the internal address %s', async (url) => {
+    const result = await createWebFetchTool().execute({ url }, mockCtx);
     expect(result.ok).toBe(false);
-    expect(String((result as { error: string }).error)).toMatch(/blocked/i);
-  });
-
-  it('rejects 127.0.0.1 (SSRF)', async () => {
-    const result = await webFetchTool.execute(
-      { url: 'http://127.0.0.1:8080/' },
-      mockCtx,
-    );
-    expect(result.ok).toBe(false);
-    expect(String((result as { error: string }).error)).toMatch(/blocked/i);
-  });
-
-  it('rejects 192.168.x.x (SSRF)', async () => {
-    const result = await webFetchTool.execute(
-      { url: 'http://192.168.1.1/' },
-      mockCtx,
-    );
-    expect(result.ok).toBe(false);
-    expect(String((result as { error: string }).error)).toMatch(/blocked/i);
-  });
-
-  it('rejects 10.x.x.x (SSRF)', async () => {
-    const result = await webFetchTool.execute(
-      { url: 'http://10.0.0.1/' },
-      mockCtx,
-    );
-    expect(result.ok).toBe(false);
-    expect(String((result as { error: string }).error)).toMatch(/blocked/i);
+    expect(String((result as { error: string }).error)).toMatch(/is blocked/);
   });
 });
 
 describe('web_fetch tool — HTTP errors', () => {
-  beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('returns error for HTTP 404', async () => {
-    vi.mocked(fetch).mockResolvedValue(
+    fetch.mockResolvedValue(
       makeResponse({ ok: false, status: 404, statusText: 'Not Found' }),
     );
     const result = await webFetchTool.execute(
@@ -129,29 +108,24 @@ describe('web_fetch tool — HTTP errors', () => {
   });
 
   it('returns error when fetch throws (network failure)', async () => {
-    vi.mocked(fetch).mockRejectedValue(new Error('ECONNREFUSED'));
+    fetch.mockRejectedValue(
+      new TypeError('fetch failed', { cause: new Error('ECONNREFUSED') }),
+    );
     const result = await webFetchTool.execute(
       { url: 'https://example.com/' },
       mockCtx,
     );
     expect(result.ok).toBe(false);
     expect(String((result as { error: string }).error)).toMatch(
-      /fetch failed/i,
+      /fetch failed: ECONNREFUSED/i,
     );
   });
 });
 
 describe('web_fetch tool — format: raw', () => {
-  beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('returns raw body for JSON response', async () => {
     const json = JSON.stringify({ hello: 'world' });
-    vi.mocked(fetch).mockResolvedValue(
+    fetch.mockResolvedValue(
       makeResponse({ contentType: 'application/json', body: json }),
     );
     const result = await webFetchTool.execute(
@@ -164,7 +138,7 @@ describe('web_fetch tool — format: raw', () => {
 
   it('returns raw HTML when format is raw', async () => {
     const html = '<html><body><p>Hello</p></body></html>';
-    vi.mocked(fetch).mockResolvedValue(makeResponse({ body: html }));
+    fetch.mockResolvedValue(makeResponse({ body: html }));
     const result = await webFetchTool.execute(
       { url: 'https://example.com/', format: 'raw' },
       mockCtx,
@@ -175,17 +149,10 @@ describe('web_fetch tool — format: raw', () => {
 });
 
 describe('web_fetch tool — format: text (HTML extraction)', () => {
-  beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('extracts text from a simple HTML page', async () => {
     const html = `<!DOCTYPE html><html><head><title>Test Page</title></head>
       <body><article><h1>Hello World</h1><p>This is a test article with enough content to be extracted by Readability properly.</p></article></body></html>`;
-    vi.mocked(fetch).mockResolvedValue(makeResponse({ body: html }));
+    fetch.mockResolvedValue(makeResponse({ body: html }));
     const result = await webFetchTool.execute(
       { url: 'https://example.com/article', format: 'text' },
       mockCtx,
@@ -199,7 +166,7 @@ describe('web_fetch tool — format: text (HTML extraction)', () => {
 
   it('returns plain text as-is (non-HTML content type)', async () => {
     const text = 'Just some plain text content.';
-    vi.mocked(fetch).mockResolvedValue(
+    fetch.mockResolvedValue(
       makeResponse({ contentType: 'text/plain', body: text }),
     );
     const result = await webFetchTool.execute(

@@ -9,6 +9,7 @@ export * from './addon.js';
 export * from './mcp.js';
 export * from './mcp-account.js';
 export * from './browser.js';
+export * from './network.js';
 export * from './microsoft.js';
 export * from './mcp-redirect.js';
 export * from './agents.js';

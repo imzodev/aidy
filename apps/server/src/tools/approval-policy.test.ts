@@ -42,6 +42,23 @@ describe('classifyToolCall', () => {
   });
 });
 
+describe('git_clone', () => {
+  it('asks every time when a customer is behind it', () => {
+    expect(classifyToolCall('git_clone', undefined, 'customer_chat')).toEqual({
+      mode: 'ask',
+      scope: 'call',
+    });
+    expect(
+      suggestAllowRule('git_clone', { url: 'https://github.com/a/b' }),
+    ).toBeUndefined();
+    for (const driver of ['web', 'owner_chat', 'automation'] as const) {
+      expect(classifyToolCall('git_clone', undefined, driver).mode).toBe(
+        'allow',
+      );
+    }
+  });
+});
+
 describe('sending files', () => {
   const share = (path: string) => ({ path });
 

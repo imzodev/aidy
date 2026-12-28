@@ -16,6 +16,7 @@ import {
   type BrowserOverview,
   type McpCaller,
   type McpCallOptions,
+  type NetworkGuardOptions,
 } from '@aidyagent/shared-types';
 import type { createLogger } from '../lib/logger';
 import type {
@@ -23,6 +24,8 @@ import type {
   McpToolDefinition,
   McpToolResult,
 } from '../mcp/client';
+import { BlockedAddressError, NetworkGuard } from '../net/guard';
+import { GuardProxy } from '../net/proxy';
 import { AgentBrowser, titleOf } from './agent-browser';
 import { BrowserInstaller, type BrowserLaunch } from './install';
 import { listBrowserTools } from './tools';
@@ -34,6 +37,8 @@ const CLEAN_BROWSERS_MAX = 15;
 const CLOSE_AFTER_IDLE_MS = 20 * 60_000;
 const CHECK_EVERY_MS = 30_000;
 const TICKET_TTL_MS = 30_000;
+/** Calls between browsers (WebRTC) would otherwise go around the proxy. */
+const NO_DIRECT_CALLS = '--webrtc-ip-handling-policy=disable_non_proxied_udp';
 
 export type BrowserServiceOptions = {
   /** Folder for the sign-ins and other data of the browsers. */
@@ -48,6 +53,8 @@ export type BrowserServiceOptions = {
   logger: ReturnType<typeof createLogger>;
   installer?: BrowserInstaller | undefined;
   now?: (() => number) | undefined;
+  /** Injectable for tests. */
+  network?: Omit<NetworkGuardOptions, 'allowInternal'> | undefined;
 };
 
 /** For calls that belong to no chat, such as a test on the MCP page. */
@@ -80,6 +87,9 @@ export class BrowserService implements HostedServer {
   /** Page a browser was on when it closed, to show the person that again. */
   private readonly lastUrls = new Map<string, string>();
   private readonly timer: ReturnType<typeof setInterval>;
+  /** The way out for the owner's browsers, and for those of customers. */
+  private readonly ownerNetwork: GuardProxy;
+  private readonly guestNetwork: GuardProxy;
   private cleanProgram: Promise<Browser> | undefined;
   private tools: Promise<McpToolDefinition[]> | undefined;
 
@@ -87,6 +97,12 @@ export class BrowserService implements HostedServer {
     this.now = options.now ?? Date.now;
     this.installer =
       options.installer ?? new BrowserInstaller({ onChange: this.changed });
+    this.ownerNetwork = new GuardProxy(
+      new NetworkGuard({ ...options.network, allowInternal: true }),
+    );
+    this.guestNetwork = new GuardProxy(
+      new NetworkGuard({ ...options.network, allowInternal: false }),
+    );
     this.timer = setInterval(() => void this.tidyUp(), CHECK_EVERY_MS);
     this.timer.unref();
   }
@@ -110,6 +126,12 @@ export class BrowserService implements HostedServer {
       return confirmation
         ? this.personIsDone(caller)
         : this.askPerson(args, caller);
+    }
+    // The browser would only say that the connection failed.
+    const url = args['url'];
+    const { guard } = this.networkFor(caller.guest);
+    if (typeof url === 'string' && !(await guard.allows(url))) {
+      return text(new BlockedAddressError(url).message, true);
     }
     const browser = await this.openFor(caller);
     return browser.callTool(caller.sessionId, name, args, caller.signal);
@@ -244,9 +266,10 @@ export class BrowserService implements HostedServer {
     this.cleanProgram = undefined;
   }
 
-  stop(): Promise<void> {
+  async stop(): Promise<void> {
     clearInterval(this.timer);
-    return this.close();
+    await this.close();
+    await Promise.all([this.ownerNetwork.close(), this.guestNetwork.close()]);
   }
 
   // ---- Opening and closing ------------------------------------------------
@@ -266,7 +289,7 @@ export class BrowserService implements HostedServer {
       await mkdir(profile, { recursive: true, mode: 0o700 });
       const context = await chromium.launchPersistentContext(profile, {
         ...launch.options,
-        ...this.contextOptions(launch),
+        ...(await this.contextOptions(launch, this.ownerNetwork)),
       });
       return new AgentBrowser({
         id: agentId,
@@ -285,7 +308,9 @@ export class BrowserService implements HostedServer {
       const launch = await this.launch();
       await this.makeRoom(CLEAN_BROWSERS_MAX, (b) => !!b.onlyForChat);
       const program = await this.startCleanProgram(launch);
-      const context = await program.newContext(this.contextOptions(launch));
+      const context = await program.newContext(
+        await this.contextOptions(launch, this.networkFor(caller.guest)),
+      );
       const temporaryDir = caller.privateChat
         ? await mkdtemp(join(tmpdir(), 'aidy-browser-'))
         : undefined;
@@ -344,7 +369,7 @@ export class BrowserService implements HostedServer {
 
   private startCleanProgram(launch: BrowserLaunch): Promise<Browser> {
     this.cleanProgram ??= chromium
-      .launch(launch.options)
+      .launch({ ...launch.options, args: [NO_DIRECT_CALLS] })
       .then((program) => {
         program.once('disconnected', () => {
           this.cleanProgram = undefined;
@@ -358,8 +383,16 @@ export class BrowserService implements HostedServer {
     return this.cleanProgram;
   }
 
-  private contextOptions(launch: BrowserLaunch): BrowserContextOptions {
+  private networkFor(guest: boolean): GuardProxy {
+    return guest ? this.guestNetwork : this.ownerNetwork;
+  }
+
+  private async contextOptions(
+    launch: BrowserLaunch,
+    network: GuardProxy,
+  ): Promise<BrowserContextOptions> {
     return {
+      proxy: { server: await network.url() },
       viewport: BROWSER_SIZE,
       userAgent: launch.userAgent,
       // The server's own is often UTC.

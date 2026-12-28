@@ -4,6 +4,7 @@
  * installed; `aidy browser install` (or CI) installs it.
  */
 
+import { createSocket } from 'node:dgram';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -47,6 +48,11 @@ const PAGES: Record<string, string> = {
 
 let site: Server;
 let base: string;
+/** Stands for something in the owner's network. */
+let router: Server;
+const routerUdp = createSocket('udp4');
+let routerPort: number;
+let routerCalls: string[] = [];
 let home: string;
 let service: BrowserService;
 const logger = {
@@ -64,7 +70,35 @@ const createService = () =>
     agentName: (id) => (id === 'sales' ? 'Sales' : id),
     getTimezone: () => 'America/Mexico_City',
     logger,
+    // Everything here is on this machine.
+    network: {
+      kindOf: (_, port) => (port === routerPort ? 'internal' : 'public'),
+    },
   });
+
+const routerUrl = (path = '/') => `http://127.0.0.1:${routerPort}${path}`;
+
+/** A page that tries to reach the owner's network from the inside. */
+const waysAround = () => `<title>Around</title><p id="out">0</p>
+  <iframe src="${routerUrl('/frame')}"></iframe>
+  <script>
+    let tried = 0;
+    const done = () => { out.textContent = 'tried ' + ++tried; };
+    const image = new Image();
+    image.onload = image.onerror = done;
+    image.src = '${routerUrl('/image')}';
+    fetch('${routerUrl('/fetch')}', { mode: 'no-cors' }).then(done, done);
+    const socket = new WebSocket('${routerUrl('/socket').replace('http', 'ws')}');
+    socket.onclose = done;
+    const call = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:127.0.0.1:${routerPort}' }],
+    });
+    call.onicegatheringstatechange = () => {
+      if (call.iceGatheringState === 'complete') done();
+    };
+    call.createDataChannel('x');
+    call.createOffer().then((offer) => call.setLocalDescription(offer));
+  </script>`;
 
 const chat = (
   sessionId: string,
@@ -141,6 +175,15 @@ describe.skipIf(!existsSync(chromium.executablePath()))('browser', () => {
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'aidy-browser-test-'));
     site = createServer((request, response) => {
+      if (request.url === '/to-router') {
+        response.writeHead(302, { location: routerUrl() }).end();
+        return;
+      }
+      if (request.url === '/around') {
+        response.setHeader('content-type', 'text/html');
+        response.end(waysAround());
+        return;
+      }
       if (request.url === '/report.csv') {
         response.setHeader('content-disposition', 'attachment');
         response.end('a,b');
@@ -151,12 +194,29 @@ describe.skipIf(!existsSync(chromium.executablePath()))('browser', () => {
     });
     await new Promise<void>((done) => site.listen(0, '127.0.0.1', done));
     base = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+    router = createServer((request, response) => {
+      routerCalls.push(request.url ?? '');
+      response.setHeader('content-type', 'text/html');
+      response.end('<title>Router</title>router settings');
+    });
+    router.on('upgrade', (request, socket) => {
+      routerCalls.push(request.url ?? '');
+      socket.destroy();
+    });
+    await new Promise<void>((done) => router.listen(0, '127.0.0.1', done));
+    routerPort = (router.address() as AddressInfo).port;
+    routerUdp.on('message', () => routerCalls.push('/udp'));
+    await new Promise<void>((done) =>
+      routerUdp.bind(routerPort, '127.0.0.1', done),
+    );
     service = createService();
   });
 
   afterAll(async () => {
     await service.stop();
     site.close();
+    router.close();
+    routerUdp.close();
     await rm(home, { recursive: true, force: true, maxRetries: 10 });
   });
 
@@ -290,6 +350,46 @@ describe.skipIf(!existsSync(chromium.executablePath()))('browser', () => {
     });
     await service.closeBrowser('chat:customer-1');
   });
+
+  it('keeps a customer out of the owner’s network', async () => {
+    const customer = chat('customer-2', { guest: true });
+    routerCalls = [];
+    const direct = textOf(
+      await service.callTool(
+        'browser_navigate',
+        { url: routerUrl() },
+        customer,
+      ),
+    );
+    expect(direct).toContain('is blocked');
+    const redirected = await open('/to-router', customer);
+    expect(redirected).toContain('is blocked');
+    expect(redirected).not.toContain('router settings');
+    expect(await open('/around', customer)).toContain('Around');
+    await vi.waitFor(
+      async () => expect(await read(customer)).toContain('tried 4'),
+      { timeout: 12_000, interval: 200 },
+    );
+    expect(routerCalls).toEqual([]);
+    await service.closeBrowser('chat:customer-2');
+
+    // The same page for the owner, to be sure it tries.
+    expect(await open('/to-router')).toContain('router settings');
+    await open('/around');
+    await vi.waitFor(
+      () =>
+        expect(routerCalls).toEqual(
+          expect.arrayContaining([
+            '/frame',
+            '/image',
+            '/fetch',
+            '/socket',
+            '/udp',
+          ]),
+        ),
+      { timeout: 5_000 },
+    );
+  }, 30_000);
 
   it('stays signed in after a restart, until the sign-ins are deleted', async () => {
     await service.stop();

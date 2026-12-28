@@ -54,6 +54,14 @@ To sign an agent out of everything, press the sign-out button next to it on the 
 
 Sign-ins are stored in `~/.aidy/browsers` and aren't part of a [backup](./backups.md), so sign in again after moving to another server. Only people with full access to Aidy can see or use the browsers.
 
+## Your own network
+
+An agent working for you can open pages in your network, such as your router or an app you're building on `localhost`.
+
+**In a chat with a customer it can't.** Addresses of the machine Aidy runs on and of its network are blocked there, also when a public page or link leads to them. Otherwise a stranger could have the agent read things that only you can reach. The same goes for the agents' `web_fetch` tool, in every chat.
+
+The address where cloud providers hand out a server's own credentials (`169.254.169.254`) is blocked for everyone.
+
 ## What asks first
 
 Opening and reading pages doesn't ask. Clicking and typing ask once and are then allowed for about 10 minutes, and running code in a page or uploading a file asks every time. See [Approving risky actions](./agents.md#approving-risky-actions).
@@ -79,4 +87,4 @@ Chromium's own sandbox is used wherever the system allows it. It isn't available
 
 ## Using your own Playwright setup
 
-Aidy runs the browser itself as long as the `playwright` server on the **MCP Servers** page is set up the way Playwright documents it: `npx @playwright/mcp@latest`. If you add any option or environment variable, Aidy starts that program as you wrote it instead. All agents then share one browser, without the live view and everything else on this page.
+Aidy runs the browser itself as long as the `playwright` server on the **MCP Servers** page is set up the way Playwright documents it: `npx @playwright/mcp@latest`. If you add any option or environment variable, Aidy starts that program as you wrote it instead. All agents then share one browser, without the live view and everything else on this page. That includes the clean browser for customers and the block on your network, so don't give it to agents that talk to customers.

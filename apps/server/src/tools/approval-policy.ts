@@ -47,6 +47,12 @@ const CUSTOMER_ASK =
  */
 const MEDIA_SHARE = 'media_share';
 
+/**
+ * Cloning reaches servers in the owner's network, with the sign-in git has
+ * there, so a customer could get at repositories that aren't public.
+ */
+const GIT_CLONE = 'git_clone';
+
 /** Reports the person's decision; a customer or an automation has none. */
 const OWNER_ONLY = new Set(['workflow_approval_resolve']);
 
@@ -93,7 +99,9 @@ export function classifyToolCall(
   if (NATIVE_ASK.has(toolName)) return { mode: 'ask', scope: 'call' };
   if (
     driver === 'customer_chat' &&
-    (CUSTOMER_ASK.test(toolName) || toolName === MEDIA_SHARE)
+    (CUSTOMER_ASK.test(toolName) ||
+      toolName === MEDIA_SHARE ||
+      toolName === GIT_CLONE)
   ) {
     return { mode: 'ask', scope: 'call' };
   }
@@ -217,6 +225,8 @@ export function suggestAllowRule(
     return toolName.endsWith('_delete') ? undefined : toolName;
   }
   if (toolName === MEDIA_SHARE) return shareRule(args);
+  // Allowing it for good would let customers clone every repository.
+  if (toolName === GIT_CLONE) return undefined;
   // "Always" is about messages; which file goes out is decided each time.
   if (sendsFile(toolName, args)) return undefined;
   const policy = classifyToolCall(toolName);
