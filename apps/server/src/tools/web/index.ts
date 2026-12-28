@@ -1,6 +1,6 @@
 import type { BuiltinTool } from '@aidyagent/runtime';
-import { webFetchTool } from './fetch';
+import { createWebFetchTool } from './fetch';
 
 export function createWebTools(): BuiltinTool[] {
-  return [webFetchTool];
+  return [createWebFetchTool()];
 }

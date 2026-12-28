@@ -2,16 +2,17 @@ import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
 import { convert } from 'html-to-text';
 import type { BuiltinTool } from '@aidyagent/runtime';
+import type { Response } from 'undici';
 import { webFetchMeta } from '../catalog.js';
 import { createLogger } from '../../lib/logger.js';
+import { fetchPublic } from '../../net/fetch.js';
+import { BlockedAddressError } from '../../net/guard.js';
 
 const logger = createLogger('web_fetch');
 
 const MAX_RESPONSE_BYTES = 1024 * 512; // 512 KB
 const FETCH_TIMEOUT_MS = 15_000;
 
-const BLOCKED_HOSTS =
-  /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1|0\.0\.0\.0)/;
 const ALLOWED_PROTOCOLS = ['http:', 'https:'];
 
 /**
@@ -24,11 +25,13 @@ const ALLOWED_PROTOCOLS = ['http:', 'https:'];
  *
  * Safety measures:
  *  - Only http:// and https:// are allowed
- *  - Private/loopback addresses are blocked (SSRF protection)
+ *  - Internal addresses are blocked, also behind a name or a redirect
  *  - Response size capped at 512 KB
  *  - 15s timeout
  */
-export const webFetchTool: BuiltinTool = {
+export const createWebFetchTool = (
+  fetch: typeof fetchPublic = fetchPublic,
+): BuiltinTool => ({
   name: webFetchMeta.name,
   description: webFetchMeta.description,
   parameters: {
@@ -72,13 +75,6 @@ export const webFetchTool: BuiltinTool = {
       };
     }
 
-    if (BLOCKED_HOSTS.test(parsed.hostname)) {
-      return {
-        ok: false,
-        error: `Access to host "${parsed.hostname}" is blocked (private/loopback address).`,
-      };
-    }
-
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
@@ -95,7 +91,13 @@ export const webFetchTool: BuiltinTool = {
       });
     } catch (err) {
       clearTimeout(timeout);
-      const msg = err instanceof Error ? err.message : String(err);
+      const cause = err instanceof Error ? err.cause : undefined;
+      if (cause instanceof BlockedAddressError) {
+        return { ok: false, error: cause.message };
+      }
+      // The error itself only says "fetch failed".
+      const reason = cause instanceof Error && cause.message ? cause : err;
+      const msg = reason instanceof Error ? reason.message : String(reason);
       if (msg.includes('abort') || msg.includes('signal')) {
         return {
           ok: false,
@@ -280,4 +282,4 @@ export const webFetchTool: BuiltinTool = {
       };
     }
   },
-};
+});
