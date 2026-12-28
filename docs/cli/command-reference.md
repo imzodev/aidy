@@ -744,6 +744,18 @@ Show the current server status.
 aidy status
 ```
 
+### `browser` - The Browser Agents Use
+
+#### `browser install`
+
+Download Chromium, check that it starts, and on Linux install the system libraries it needs if any are missing. That takes root, so it may ask for your password. The installer already runs it; use it to repair the browser or after installing with `--skip-browser`. Running it again only installs what is missing.
+
+```bash
+aidy browser install
+```
+
+See [Browser](../browser.md).
+
 ### `service` - Run Under systemd
 
 `aidy start` on its own isn't supervised: if the server dies (for example, killed for running out of memory) it stays down. Installing the service hands the server to systemd, which starts it at boot and restarts it within 5 seconds whenever it exits. Linux with systemd only.

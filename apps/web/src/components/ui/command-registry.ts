@@ -36,6 +36,7 @@ import {
   MessageSquare,
   Bot as RecentAgentIcon,
   EyeOff,
+  Globe,
 } from 'lucide-solid';
 import type { ViewType } from '../Sidebar';
 import type { SessionMessage } from '../../lib/api';
@@ -177,6 +178,15 @@ export function buildStaticCommands(ctx: CommandContext): Command[] {
       keywords: ['mcp', 'server'],
       category: 'navigation',
       run: () => ctx.navigate('mcps'),
+    },
+    {
+      id: 'nav.browser',
+      label: 'Go to Browser',
+      hint: 'Browser',
+      icon: Globe,
+      keywords: ['web', 'live', 'take over'],
+      category: 'navigation',
+      run: () => ctx.navigate('browser'),
     },
     {
       id: 'nav.logs',

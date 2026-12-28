@@ -66,6 +66,8 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
   let requests: ModelRequest[];
   let gmail: ReturnType<typeof vi.fn>;
   let audit: string[];
+  /** Chats whose request for help in the browser was refused. */
+  let refused: string[];
   let workspace: WorkspaceService;
 
   const textsTo = (phone: string) =>
@@ -161,6 +163,7 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
     });
     const gmailTools = [
       { name: 'send_message', description: 'Send', inputSchema: {} },
+      { name: 'browser_ask_person', description: 'Ask', inputSchema: {} },
     ];
     let calls = 0;
     sessions = new SessionMessageService({
@@ -223,6 +226,7 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       agents,
       getTaskService: () => taskService,
       recordToolAudit: (entry) => audit.push(entry.event),
+      onHandoverRefused: (chatId) => refused.push(chatId),
       logger: createLogger('test'),
     });
   };
@@ -260,6 +264,7 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
     script = {};
     requests = [];
     audit = [];
+    refused = [];
     gmail = vi.fn(async () => ({ content: [{ type: 'text', text: 'sent' }] }));
     taskService = {
       listPendingApprovals: vi.fn(async () => []),
@@ -311,10 +316,19 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
       await until(() => textsTo(CUSTOMER_PHONE).length === 2);
       expect(textsTo(CUSTOMER_PHONE)[1]).toBe('Sent! Ana has her quote.');
       expect(gmail).toHaveBeenCalledTimes(1);
-      expect(gmail).toHaveBeenCalledWith('gmail', 'send_message', {
-        to: 'ana@example.com',
-        body: 'Your quote is $250',
-      });
+      expect(gmail).toHaveBeenCalledWith(
+        'gmail',
+        'send_message',
+        { to: 'ana@example.com', body: 'Your quote is $250' },
+        expect.objectContaining({
+          // Also after the owner's answer: it's still the customer's chat.
+          caller: expect.objectContaining({
+            agentId: 'support',
+            guest: true,
+            privateChat: false,
+          }),
+        }),
+      );
       expect(audit).toEqual([
         'approval_requested',
         'approval_granted',
@@ -510,13 +524,86 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
         'gmail',
         'send_message',
         EMAIL.args,
-        {
-          request: 'choice',
-          field: 'choice',
-          requestState: 'st',
-          value: 'ALLOW_TOOL_ALWAYS',
-        },
+        expect.objectContaining({
+          confirmation: {
+            request: 'choice',
+            field: 'choice',
+            requestState: 'st',
+            value: 'ALLOW_TOOL_ALWAYS',
+          },
+        }),
       );
+    });
+
+    describe('needing the owner in the browser', () => {
+      const ASK = {
+        call: 'gmail::browser_ask_person',
+        args: { reason: 'Sign in to the shop' },
+      };
+      const asks = {
+        content: [{ type: 'text', text: 'NOT DONE YET' }],
+        isError: true,
+        confirmation: {
+          message: 'Sign in to the shop\nhttps://shop.example/login',
+          question: '',
+          options: [{ value: 'done', label: "I'm done" }],
+          replyTo: { request: 'browser', field: 'done' },
+        },
+      };
+      const askOwner = async () => {
+        gmail.mockResolvedValueOnce(asks);
+        script['support'] = [ASK, { say: 'One moment, please.' }];
+        await receive(CUSTOMER_PHONE, 'Is my order there?');
+        const [held] = await waiting();
+        return held!;
+      };
+
+      it('asks on WhatsApp, and goes on once they are done', async () => {
+        const held = await askOwner();
+        const [run] = gmail.mock.calls;
+        expect(held).toMatchObject({
+          title: 'Do a step in the browser yourself',
+          browserId: `chat:${run?.[3].caller.sessionId}`,
+        });
+        expect(textsTo(OWNER_PHONE).at(-1)).toBe(
+          [
+            '🖐 Support needs you in its browser',
+            `Asked for by: customer +${CUSTOMER_PHONE}`,
+            '',
+            '> Sign in to the shop',
+            '> https://shop.example/login',
+            '',
+            'Open Aidy → Browser and press "Take over".',
+            `Reply "yes ${held.code}" when you are done, or "no ${held.code}" if you won't do it.`,
+          ].join('\n'),
+        );
+        script['support'] = [{ say: 'It is on its way.' }];
+        await receive(OWNER_PHONE, `yes ${held.code}`);
+        await until(
+          () => textsTo(CUSTOMER_PHONE).at(-1) === 'It is on its way.',
+        );
+        expect(gmail).toHaveBeenLastCalledWith(
+          'gmail',
+          'browser_ask_person',
+          ASK.args,
+          expect.objectContaining({
+            confirmation: { request: 'browser', field: 'done', value: 'done' },
+          }),
+        );
+        expect(refused).toEqual([]);
+      });
+
+      it('stops waiting when they refuse', async () => {
+        const held = await askOwner();
+        const chatId = gmail.mock.calls[0]?.[3].caller.sessionId;
+        script['support'] = [{ say: 'I could not check it.' }];
+        await receive(OWNER_PHONE, `no ${held.code}`);
+        await until(
+          () => textsTo(CUSTOMER_PHONE).at(-1) === 'I could not check it.',
+        );
+        expect(gmail).toHaveBeenCalledTimes(1);
+        expect(refused).toEqual([chatId]);
+      });
     });
 
     it('failing to send is reported to the owner', async () => {
@@ -854,7 +941,13 @@ describe('approvals outside the web chat', { timeout: 30_000 }, () => {
           'gmail',
           'send_message',
           EMAIL.args,
-          { request: 'choice', field: 'choice', value: 'ALLOW_ONCE' },
+          expect.objectContaining({
+            confirmation: {
+              request: 'choice',
+              field: 'choice',
+              value: 'ALLOW_ONCE',
+            },
+          }),
         );
       });
 

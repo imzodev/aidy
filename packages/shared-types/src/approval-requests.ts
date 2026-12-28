@@ -131,6 +131,8 @@ export type WaitingApprovalDto = {
   alwaysLabel?: string;
   /** Set when the service asks: its answers replace Aidy's. */
   confirmation?: WaitingConfirmationDto;
+  /** Set when the person is asked to do a step in this browser. */
+  browserId?: string;
   createdAt: string;
   expiresAt: string | null;
 };

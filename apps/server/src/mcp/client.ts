@@ -20,9 +20,10 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { McpServerConfig } from '@aidyagent/config';
 import {
   accountOf,
+  isAidyBrowser,
   type McpAuthStatus,
+  type McpCallOptions,
   type McpConfirmation,
-  type McpConfirmationReply,
 } from '@aidyagent/shared-types';
 import type { OpenMicrosoftServer } from '../microsoft/connector';
 import {
@@ -87,16 +88,32 @@ export type McpToolResult = {
   confirmation?: McpConfirmation;
 };
 
+/** A server that Aidy runs itself, without a program or a connection. */
+export type HostedServer = {
+  listTools: () => Promise<McpToolDefinition[]>;
+  callTool: (
+    name: string,
+    args: Record<string, unknown>,
+    options?: McpCallOptions,
+  ) => Promise<McpToolResult>;
+  close: () => Promise<void>;
+};
+
 /**
  * Connection state for an MCP server
  */
 type McpConnection = {
-  client: Client;
-  transport: StdioClientTransport | StreamableHTTPClientTransport | null;
   tools: McpToolDefinition[];
   config: McpServerConfig; // Store original config for reconnection
   manuallyDisconnected: boolean; // Track if disconnect was intentional
-};
+} & (
+  | {
+      client: Client;
+      transport: StdioClientTransport | StreamableHTTPClientTransport | null;
+      hosted?: undefined;
+    }
+  | { hosted: HostedServer; client?: undefined }
+);
 
 /**
  * Options for creating an MCP client service
@@ -122,6 +139,11 @@ export type McpClientServiceOptions = {
   oauth?: McpOAuthService | undefined;
   /** Aidy's own Outlook server. Without it, Outlook cannot connect. */
   openMicrosoft?: OpenMicrosoftServer | undefined;
+  /**
+   * The browser that Aidy runs in place of the Playwright server. Without it,
+   * that server is started as its own program.
+   */
+  browser?: HostedServer | undefined;
 };
 
 /**
@@ -136,6 +158,7 @@ export class McpClientService {
   private repairUvxEnvironment: UvxEnvironmentRepairer | undefined;
   private oauth: McpOAuthService | undefined;
   private openMicrosoft: OpenMicrosoftServer | undefined;
+  private browser: HostedServer | undefined;
   /**
    * OAuth servers whose last connect or tool call was rejected for lack of
    * valid tokens — they stay in "needs sign-in" until a connect succeeds.
@@ -157,6 +180,7 @@ export class McpClientService {
     this.resolver = options?.resolver ?? new EnvPlaceholderResolver();
     this.oauth = options?.oauth;
     this.openMicrosoft = options?.openMicrosoft;
+    this.browser = options?.browser;
     this.repairUvxEnvironment =
       options?.uvxRepairer === null
         ? undefined
@@ -227,7 +251,14 @@ export class McpClientService {
       return;
     }
 
-    if (transport === 'stdio') {
+    if (this.browser && isAidyBrowser(serverConfig)) {
+      this.connections.set(id, {
+        hosted: this.browser,
+        tools: await this.browser.listTools(),
+        config: serverConfig,
+        manuallyDisconnected: false,
+      });
+    } else if (transport === 'stdio') {
       await this.connectStdio(serverConfig);
     } else if (accountOf(serverConfig) === 'microsoft') {
       await this.connectMicrosoft(serverConfig);
@@ -508,7 +539,7 @@ export class McpClientService {
    */
   private async discoverTools(serverId: string): Promise<void> {
     const connection = this.connections.get(serverId);
-    if (!connection) {
+    if (!connection?.client) {
       throw new Error(`Not connected to MCP server ${serverId}`);
     }
 
@@ -578,14 +609,15 @@ export class McpClientService {
   /**
    * Execute a tool call on an MCP server. When the service asks the person to
    * confirm, the result carries its question; the call runs once it is made
-   * again, unchanged, with their answer as `confirmation`.
+   * again, unchanged, with their answer as `options.confirmation`.
    */
   async callTool(
     serverId: string,
     toolName: string,
     args: Record<string, unknown>,
-    confirmation?: McpConfirmationReply,
+    options: McpCallOptions = {},
   ): Promise<McpToolResult> {
+    const { confirmation } = options;
     const connection = this.connections.get(serverId);
     if (!connection) {
       throw new Error(`MCP server ${serverId} not connected`);
@@ -594,6 +626,9 @@ export class McpClientService {
     this.logger?.debug({ serverId, toolName }, 'Calling MCP tool');
 
     try {
+      if (connection.hosted) {
+        return await connection.hosted.callTool(toolName, args, options);
+      }
       const { url } = connection.config;
       if (url && asksBeforeActing(url)) {
         // Not `callTool`: it rejects a question as a malformed result.
@@ -721,7 +756,7 @@ export class McpClientService {
     try {
       // client.close() propagates to transport.close(), which terminates
       // the child process (SIGTERM → SIGKILL) when present.
-      await connection.client.close();
+      await (connection.hosted ?? connection.client).close();
     } catch (error) {
       this.logger?.warn(
         {

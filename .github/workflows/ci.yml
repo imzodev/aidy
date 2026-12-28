@@ -65,6 +65,14 @@ jobs:
           restore-keys: |
             turbo-test-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-
             turbo-test-${{ github.job }}-
+      # The browser agents use. Its tests are skipped where it's missing.
+      - name: Restore Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ hashFiles('apps/server/package.json') }}
+      - name: Install Chromium
+        run: pnpm --filter @aidyagent/server exec playwright-core install --no-shell chromium
       - name: Run tests
         run: pnpm test
 

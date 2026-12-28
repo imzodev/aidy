@@ -22,6 +22,7 @@ import {
   allowRuleListFor,
   checkRunBudget,
   DOCUMENTS_TEXT_MAX_CHARS,
+  isBrowserHandover,
   parseFallbackModel,
   parseToolApprovalResponse,
   MAX_AUTO_CHECK_ROUNDS,
@@ -38,6 +39,7 @@ import {
   type HeldToolCall,
   type HeldToolRequest,
   type HoldResult,
+  type McpCaller,
   type McpConfirmation,
   type MessageMediaNotes,
   type OutgoingChannelFile,
@@ -113,6 +115,7 @@ import {
   OWNER_ONLY_REFUSAL,
   WAITING_FOR_OWNER_FIRST,
   blockedByAgentSetting,
+  handoverNotice,
   heldAnswer,
   refusedWithoutOwner,
 } from '../approvals/notices.js';
@@ -3061,15 +3064,20 @@ export class SessionMessageService {
               // resolver throws on missing files so it stays loud).
               let mcpResult: McpToolResult | undefined;
               const confirmation = replayed?.confirmation;
+              const caller: McpCaller = {
+                agentId,
+                sessionId: input.sessionId,
+                guest: startedBy.driver === 'customer_chat',
+                privateChat:
+                  this.isEphemeral(input.sessionId) ||
+                  this.isEphemeral(startedBy.sessionId),
+                signal: runController.signal,
+              };
               const callConnector = async (args: Record<string, unknown>) =>
-                confirmation
-                  ? this.mcp?.callTool(
-                      mcpServerId,
-                      mcpToolName,
-                      args,
-                      confirmation,
-                    )
-                  : this.mcp?.callTool(mcpServerId, mcpToolName, args);
+                this.mcp?.callTool(mcpServerId, mcpToolName, args, {
+                  caller,
+                  confirmation,
+                });
               if (this.workspace && containsWorkspaceFileRef(forwardedArgs)) {
                 try {
                   const resolvedArgs = await resolveWorkspaceFileRefs(
@@ -4146,7 +4154,12 @@ export class SessionMessageService {
       args: redactToolArgs(call.name, call.arguments),
     });
     return held.ok
-      ? heldAnswer(held, startedBy, sessionId)
+      ? heldAnswer(
+          held,
+          startedBy,
+          sessionId,
+          isBrowserHandover(call.name) ? handoverNotice : undefined,
+        )
       : {
           ok: false,
           error: refusedWithoutOwner(held.reason, startedBy.driver),

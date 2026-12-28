@@ -12,7 +12,8 @@ export type ModalProps = {
   onClose: () => void;
   title?: string;
   children: JSX.Element;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  /** `full` fills the window, with a body that doesn't scroll by itself. */
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
 };
 
 const SIZE_CLASSES: Record<string, string> = {
@@ -20,6 +21,7 @@ const SIZE_CLASSES: Record<string, string> = {
   md: 'max-w-md',
   lg: 'max-w-lg',
   xl: 'max-w-xl',
+  full: 'max-w-[1360px] h-full',
 };
 
 export function Modal(props: ModalProps) {
@@ -50,7 +52,11 @@ export function Modal(props: ModalProps) {
 
   return (
     <Show when={props.isOpen}>
-      <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div
+        class={`fixed inset-0 z-50 flex items-center justify-center ${
+          props.size === 'full' ? 'sm:p-4' : 'p-4'
+        }`}
+      >
         {/* Overlay */}
         <div
           class="absolute inset-0 bg-black/25 dark:bg-black/50 backdrop-blur-[3px] animate-fade-in"
@@ -62,7 +68,11 @@ export function Modal(props: ModalProps) {
             body so long forms never get clipped with no way to reach the
             rest of the content or the footer actions below the fold. */}
         <div
-          class={`relative bg-white dark:bg-gray-800 rounded-2xl shadow-2xl ring-1 ring-black/5 dark:ring-white/10 w-full mx-4 max-h-[90vh] flex flex-col animate-sheet-in ${sizeClass()}`}
+          class={`relative bg-white dark:bg-gray-800 shadow-2xl ring-1 ring-black/5 dark:ring-white/10 w-full flex flex-col animate-sheet-in ${
+            props.size === 'full'
+              ? 'sm:rounded-2xl'
+              : 'rounded-2xl mx-4 max-h-[90vh]'
+          } ${sizeClass()}`}
           role="dialog"
           aria-modal="true"
         >
@@ -94,7 +104,15 @@ export function Modal(props: ModalProps) {
           </Show>
 
           {/* Body */}
-          <div class="p-5 overflow-y-auto min-h-0">{props.children}</div>
+          <div
+            class={
+              props.size === 'full'
+                ? 'flex flex-1 min-h-0 flex-col overflow-hidden sm:rounded-b-2xl'
+                : 'p-5 overflow-y-auto min-h-0'
+            }
+          >
+            {props.children}
+          </div>
         </div>
       </div>
     </Show>

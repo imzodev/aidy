@@ -1,5 +1,6 @@
 import {
   describeAllowRule,
+  isBrowserHandover,
   type ApprovalRequest,
   type HeldToolRequest,
   type HeldWorkflowStep,
@@ -61,12 +62,32 @@ function buildServiceQuestion(
   ].join('\n');
 }
 
+/** An agent that needs the person to do something in its browser. */
+function buildHandover(
+  code: number,
+  request: HeldToolRequest,
+  agentName: string,
+): string {
+  return [
+    `🖐 ${oneLine(agentName)} needs you in its browser`,
+    ...(request.askedBy ? [`Asked for by: ${oneLine(request.askedBy)}`] : []),
+    '',
+    request.details,
+    '',
+    'Open Aidy → Browser and press "Take over".',
+    `Reply "yes ${code}" when you are done, or "no ${code}" if you won't do it.`,
+  ].join('\n');
+}
+
 /** The question sent to the owner's chat. */
 export function buildToolQuestion(
   code: number,
   request: HeldToolRequest,
   agentName: string,
 ): string {
+  if (isBrowserHandover(request.call.name)) {
+    return buildHandover(code, request, agentName);
+  }
   if (request.confirmation) {
     return buildServiceQuestion(code, request, request.confirmation, agentName);
   }
@@ -104,11 +125,24 @@ export function describeRequest(request: ApprovalRequest): string {
     : `${oneLine(payload.taskTitle)}: ${oneLine(payload.title)}`;
 }
 
+function buildHandoverAnswer(request: ApprovalRequest): string {
+  if (request.status === 'approved') {
+    return '[The owner says they did what you asked for in the browser. The result follows. Continue from there and tell the person in this chat what matters to them.]';
+  }
+  const reason = request.note
+    ? ` Their reason: "${oneLine(request.note, 500)}"`
+    : '';
+  return `[The owner won't do the step in the browser you asked for (request ${request.code}).${reason} Don't ask again. Say what can't be finished without it, if it matters to the person in this chat.]`;
+}
+
 /** The message that starts the run acting on the answer. */
 export function buildAnswerPrompt(
   request: ApprovalRequest,
   payload: HeldToolRequest,
 ): string {
+  if (isBrowserHandover(payload.call.name)) {
+    return buildHandoverAnswer(request);
+  }
   const what = `request ${request.code} (${oneLine(payload.title)})`;
   if (request.status !== 'approved') {
     const reason = request.note

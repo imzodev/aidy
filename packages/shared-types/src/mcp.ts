@@ -188,6 +188,24 @@ export type McpConfirmation = {
   replyTo: McpConfirmationTarget;
 };
 
+/** Who a tool call is for. Only servers that Aidy runs itself get to know. */
+export type McpCaller = {
+  agentId: string;
+  /** The chat (or background session) the call is made in. */
+  sessionId: string;
+  /** Somebody other than the owner is behind it. */
+  guest: boolean;
+  /** A private chat, of which nothing may be kept. */
+  privateChat: boolean;
+  signal?: AbortSignal | undefined;
+};
+
+export type McpCallOptions = {
+  /** The person's answer to the question the service asked before. */
+  confirmation?: McpConfirmationReply | undefined;
+  caller?: McpCaller | undefined;
+};
+
 /**
  * Accounts whose integrations share one setup and, for Google, one sign-in.
  */

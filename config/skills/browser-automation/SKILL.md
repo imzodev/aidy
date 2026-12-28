@@ -1,7 +1,7 @@
 ---
 name: Browser Automation
 description: Use when a task needs a real browser — navigating sites, filling and submitting forms, clicking through flows, extracting page data, or taking screenshots — driving whatever browser tool or MCP server is available.
-version: 1.0.0
+version: 1.1.0
 ---
 
 # Browser Automation
@@ -37,10 +37,13 @@ deliberately, one observable step at a time.
 
 - Never submit a purchase, booking, message, or account change without
   confirming first.
-- Don't enter credentials the user didn't give you; use the browser's
-  existing session or profile where possible.
-- Stop and report if you hit a login wall, a CAPTCHA, or a page you didn't
-  expect — don't thrash.
+- Don't enter credentials the user didn't give you, and never ask for a
+  password in the chat; use the browser's existing session where possible.
+- At a login wall, a CAPTCHA, a code or a payment, call `browser_ask_person`
+  if you have it: go to the right page first and say in one sentence what
+  they have to do. They take over, and you go on when they are done. Without
+  that tool, stop and report.
+- Stop and report on a page you didn't expect — don't thrash.
 
 See `references/automation-recipe.md`.
 

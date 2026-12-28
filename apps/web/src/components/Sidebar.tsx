@@ -20,6 +20,7 @@ import {
   Brain,
   Workflow,
   ShieldCheck,
+  Globe,
 } from 'lucide-solid';
 import { ThemeToggle } from './ThemeToggle';
 import { Wordmark } from './ui/Wordmark';
@@ -45,6 +46,7 @@ export type ViewType =
   | 'pulses'
   | 'workflows'
   | 'workflow-detail'
+  | 'browser'
   | 'channels'
   | 'webhooks'
   | 'agents'
@@ -96,6 +98,7 @@ const navSections: NavSection[] = [
       { id: 'tasks', label: 'Tasks', icon: CheckSquare },
       { id: 'pulses', label: 'Pulses', icon: Zap },
       { id: 'workflows', label: 'Workflows', icon: Workflow },
+      { id: 'browser', label: 'Browser', icon: Globe },
     ],
   },
   {

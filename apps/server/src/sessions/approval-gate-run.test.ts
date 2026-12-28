@@ -301,7 +301,19 @@ describe('connector calls', () => {
       connector: { ...email, arguments: { to: 'ana@example.com', body: 'Yo' } },
     });
     expect(ctx.callTool.mock.calls).toEqual([
-      ['gmail', 'send_message', email.arguments],
+      [
+        'gmail',
+        'send_message',
+        email.arguments,
+        {
+          caller: expect.objectContaining({
+            agentId: 'agent1',
+            guest: false,
+            privateChat: false,
+          }),
+          confirmation: undefined,
+        },
+      ],
     ]);
   });
 

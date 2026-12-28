@@ -21,7 +21,7 @@ Pick any combination of sections:
 | **Skills**     | Installed skills                                             |
 | **Addons**     | Installed addons                                             |
 
-The page shows the size of each section before you start.
+The page shows the size of each section before you start. What agents are signed in to in their [browser](./browser.md#sign-ins) isn't included.
 
 ## Exporting
 

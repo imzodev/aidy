@@ -39,6 +39,7 @@ Reply "yes 101" to allow it once or "no 101" to refuse.
 - **The number can be left out** only if one request is waiting and the question was the last thing Aidy sent you.
 - **What runs is exactly what you were shown**, once. Meanwhile the customer is told that you will confirm, and gets the outcome after you answer. If the action fails, you get a message.
 - **Some services ask too.** Google wants you to confirm yourself that an email may be sent or a guest invited, so after your "yes" a second question can follow, with Google's own answers. Reply "yes 102" to allow it this once, or for example "102 2" for the second answer on the list. Aidy never answers it for you.
+- **Steps in the browser** — an agent can also ask you to do something in [its browser](./browser.md#when-an-agent-needs-you), such as signing in. Reply "yes 101" once you've done it.
 - **Files** — when an agent wants to send a file to a customer, you get the file and then the question. "Always" covers only that file, not its folder. If the file changes before you answer, it isn't sent and the agent has to ask again.
 - **Requests wait 24 hours**, also through a restart, with at most 5 per conversation. After that they are closed and the action doesn't run.
 - **Only you can answer**: from your own number, in your direct chat with Aidy. An answer from a customer or in a group doesn't count. You don't need to be on the channel's allowlist.

@@ -772,6 +772,7 @@ describe('DispatchService streaming', () => {
           'filesystem',
           'read_file',
           { path: '/test.txt' },
+          { caller: expect.objectContaining({ agentId: 'mcp-agent' }) },
         );
       });
 

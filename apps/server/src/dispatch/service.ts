@@ -1045,7 +1045,14 @@ export class DispatchService {
     }
 
     try {
-      const result = await this.mcp.callTool(serverId, toolName, args);
+      const result = await this.mcp.callTool(serverId, toolName, args, {
+        caller: {
+          agentId,
+          sessionId: `dispatch:${agentId}`,
+          guest: false,
+          privateChat: false,
+        },
+      });
 
       // Extract content from result
       const content =

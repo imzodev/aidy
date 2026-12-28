@@ -441,6 +441,31 @@ registerGroup({
   },
 });
 
+registerGroup({
+  name: 'browser',
+  description: 'The browser agents use',
+  commands: {
+    'browser install': {
+      description: 'Download the browser and what it needs to run',
+      usage: 'aidy browser install',
+      examples: ['aidy browser install'],
+    },
+  },
+});
+
+registerCommand(
+  'browser install',
+  async (args: string[]) => {
+    const { browserInstallHandler } = await import('./browser.js');
+    return browserInstallHandler(args);
+  },
+  {
+    description: 'Download the browser and what it needs to run',
+    usage: 'aidy browser install',
+    examples: ['aidy browser install'],
+  },
+);
+
 registerCommand(
   'service install',
   async (args: string[]) => {
