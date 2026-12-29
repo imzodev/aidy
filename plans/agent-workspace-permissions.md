@@ -61,9 +61,9 @@ flowchart TB
     end
 
     subgraph API
-        F[/api/workspace/:agentId/files] --> C
-        G[/api/workspace/:agentId/read] --> C
-        H[/api/workspace/:agentId/write] --> C
+        F["/api/workspace/:agentId/files"] --> C
+        G["/api/workspace/:agentId/read"] --> C
+        H["/api/workspace/:agentId/write"] --> C
     end
 
     subgraph Web UI
