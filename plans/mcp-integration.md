@@ -20,16 +20,16 @@ Integrate [@modelcontextprotocol/typescript-sdk](https://github.com/modelcontext
 ```mermaid
 flowchart LR
     subgraph Current
-        A[Agent JSON] -->|tools: string[]| B[AgentRegistry]
+        A[Agent JSON] -->|"tools: string[]"| B[AgentRegistry]
         B -->|no tools| C[Provider]
         C --> D[LLM Response]
     end
 
     subgraph With MCP
-        A2[Agent JSON] -->|mcpServers: string[]| B2[AgentRegistry]
+        A2[Agent JSON] -->|"mcpServers: string[]"| B2[AgentRegistry]
         B2 --> C2[McpClientService]
         C2 -->|connect| E[MCP Server stdio/HTTP]
-        E -->|list_tools| F[Tool[]]
+        E -->|list_tools| F["Tool[]"]
         F --> G[Tool Registry]
         G --> H[Provider]
         H --> I[LLM + Tools]

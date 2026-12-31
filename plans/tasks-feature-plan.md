@@ -351,7 +351,7 @@ erDiagram
     TASKS ||--o{ SUBTASKS : contains
     TASKS ||--o{ TASK_AGENTS : has
     SUBTASKS ||--o| AGENTS : assigned_to
-    TASK_AGENTS ||--| AGENTS : references
+    TASK_AGENTS ||--|| AGENTS : references
     TASKS ||--o{ SESSIONS : linked_to
     SUBTASKS ||--o| SESSIONS : creates
 
